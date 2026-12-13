@@ -1,0 +1,21 @@
+# Gratis-Testserver auf Render (https://render.com). Anleitung: docs/online-stellen.md
+# Kostenlos, schläft nach 15 Minuten ohne Besuch ein (Aufwachen dauert etwa 1 Minute).
+# Änderungen an Betrieben gehen beim Neustart verloren: zum Testen gedacht, nicht für echte Kunden.
+services:
+  - type: web
+    name: inlay
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    envVars:
+      - key: INLAY_DEMO
+        value: "1"
+      - key: INLAY_ADMIN_TOKEN
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        sync: false

@@ -1,0 +1,77 @@
+# Vorlage Kfz-Werkstatt. Mit "uv run python -m inlay.neu" ausfüllen lassen oder kopieren.
+# Alles, was hier steht, darf der Agent am Telefon sagen. Alles andere nicht.
+
+id: kfz-werkstatt                 # kurz, ohne Leerzeichen, eindeutig
+name: Autowerkstatt Beispiel
+branche: Kfz-Werkstatt
+zeitzone: Europe/Berlin
+
+# Gebuchtes INLAY-Paket: basic, premium, elite oder flex (für die Abrechnung)
+paket: basic
+
+# INLAY-Nummer(n) bei Telnyx, auf die dieser Betrieb umleitet (Format +49...).
+telefonnummern:
+  - "+4930000000001"
+
+# Wird sofort zu Beginn gesprochen. Muss sagen, dass eine KI spricht (EU AI Act).
+begruessung: >-
+  Guten Tag, hier ist der digitale Assistent der Autowerkstatt Beispiel.
+  Ich bin eine KI und helfe Ihnen gern weiter. Was kann ich für Sie tun?
+
+adresse: Musterstraße 12, 10115 Berlin
+
+oeffnungszeiten:
+  mo: "07:30-17:00"
+  di: "07:30-17:00"
+  mi: "07:30-17:00"
+  do: "07:30-17:00"
+  fr: "07:30-15:00"
+  sa: geschlossen
+  so: geschlossen
+
+leistungen:
+  - Inspektion und Wartung nach Herstellervorgaben
+  - Hauptuntersuchung (TÜV) im Haus, jeden Dienstag und Donnerstag
+  - Reifenwechsel und Einlagerung
+  - Bremsen, Auspuff, Klimaservice
+  - Unfallinstandsetzung
+
+faq:
+  - frage: Was kostet ein Reifenwechsel?
+    antwort: Der Reifenwechsel kostet 39 Euro, mit Einlagerung pro Saison 79 Euro.
+  - frage: Brauche ich für den Reifenwechsel einen Termin?
+    antwort: Ja, bitte mit Termin. Wir nehmen gern Ihren Wunschtermin auf.
+  - frage: Gibt es einen Ersatzwagen?
+    antwort: Ja, nach Verfügbarkeit für 25 Euro pro Tag.
+  - frage: Kann man mit Karte zahlen?
+    antwort: Ja, mit EC-Karte, Kreditkarte und bar.
+
+regeln:
+  - Nenne für Reparaturen keine Preise, nur die Preise aus den häufigen Fragen.
+  - Bei Warnleuchten oder Bremsproblemen rate, nicht weiterzufahren, und nimm einen dringenden Rückruf auf.
+
+# Weiterleitung an einen Menschen (optional).
+uebergabe:
+  nummer: "+4930000000002"
+  nur_waehrend_oeffnungszeiten: true
+
+# Wohin die Zusammenfassung nach jedem Anruf geht.
+benachrichtigung:
+  email:
+    - team@beispiel-werkstatt.de
+  # webhook: https://example.com/inlay-webhook
+
+# Optional: Google-Kalender für feste Terminbuchung (siehe docs/kalender.md).
+# Ohne diesen Block nimmt der Agent Terminwünsche auf, die das Team bestätigt.
+# kalender:
+#   typ: google
+#   kalender_id: werkstatt.beispiel@gmail.com
+#   termin_dauer_minuten: 60     # Länge eines Termins
+#   raster_minuten: 30           # Termine beginnen zur vollen und halben Stunde
+#   vorlauf_stunden: 2           # frühestens 2 Stunden ab jetzt
+#   max_tage_voraus: 14
+#   buchen: true                 # false = freie Zeiten nennen, aber nur als Wunsch notieren
+
+# Optional eigene ElevenLabs-Stimme für diesen Betrieb.
+# stimme:
+#   voice_id: abc123

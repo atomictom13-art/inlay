@@ -1,0 +1,37 @@
+[project]
+name = "inlay"
+version = "0.1.0"
+description = "INLAY – KI-Telefonassistent für lokale Betriebe (Telnyx + Pipecat + Claude)"
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "pipecat-ai[anthropic,deepgram,elevenlabs,silero,soniox,websocket]>=1.17,<2",
+    "anthropic>=1.0",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-multipart>=0.0.9",
+    "pyyaml>=6",
+    "httpx>=0.27",
+    "cryptography>=42",
+    "python-dotenv>=1",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.6"]
+
+[project.scripts]
+inlay = "inlay.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

@@ -1,0 +1,22 @@
+# Startet INLAY hinter Caddy, das automatisch ein HTTPS-Zertifikat holt.
+# Vorher: .env ausfüllen und in Caddyfile deine Domain eintragen.
+services:
+  inlay:
+    build: .
+    env_file: .env
+    volumes:
+      # Beschreibbar, damit die Steuerzentrale Betriebe anlegen und ändern kann
+      - ./tenants:/app/tenants
+      - ./data:/app/data
+      # Google-Dienstkonto: in .env GOOGLE_SERVICE_ACCOUNT_FILE=/app/secrets/google.json
+      - ./secrets:/app/secrets:ro
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    restart: unless-stopped
+volumes:
+  caddy_data:

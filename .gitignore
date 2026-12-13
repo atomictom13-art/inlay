@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/
+secrets/
+.pytest_cache/
+.ruff_cache/
+
+# Kundendaten bleiben auf dem Server, nicht im Repository
+tenants/*.yaml
+tenants/*.yml
+tenants/wissen/*
+!tenants/wissen/.gitkeep
+tenants/.sicherung/
+tenants/.papierkorb/

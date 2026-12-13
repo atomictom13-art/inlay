@@ -1,0 +1,64 @@
+# Vorlage Friseur / Kosmetik / Nagelstudio / Barbershop.
+# Mit "uv run python -m inlay.neu" ausfüllen lassen oder nach tenants/ kopieren und anpassen.
+# Alles, was hier steht, darf der Agent am Telefon sagen. Alles andere nicht.
+
+id: salon-muster
+name: Salon Muster
+branche: Friseursalon
+zeitzone: Europe/Berlin
+paket: basic
+
+telefonnummern:
+  - "+4930000000201"
+
+begruessung: >-
+  Hallo und willkommen bei Salon Muster! Hier ist die digitale Assistentin, ich bin eine KI.
+  Wie kann ich Ihnen helfen?
+
+ton: Freundlich, modern und persönlich. Gern ein Kompliment für die Terminwahl.
+
+adresse: Musterstraße 2, 10115 Berlin
+
+oeffnungszeiten:
+  mo: geschlossen
+  di: "09:00-18:00"
+  mi: "09:00-18:00"
+  do: "09:00-20:00"
+  fr: "09:00-20:00"
+  sa: "08:00-14:00"
+  so: geschlossen
+
+leistungen:
+  - Damen- und Herrenhaarschnitt
+  - Färben, Strähnen, Balayage
+  - Hochsteckfrisuren und Brautstyling
+  - Bartpflege
+
+faq:
+  - frage: Was kostet ein Herrenhaarschnitt?
+    antwort: Ein Herrenhaarschnitt kostet 28 Euro, mit Waschen 32 Euro.
+  - frage: Was kostet ein Damenhaarschnitt?
+    antwort: Ab 45 Euro, je nach Länge. Färben besprechen wir gern persönlich.
+  - frage: Kann ich ohne Termin kommen?
+    antwort: Am besten mit Termin. Ohne Termin klappt es manchmal am Samstagvormittag.
+
+abfragen:
+  terminwunsch:
+    - Welche Leistung, z. B. Schnitt, Farbe
+    - Wunschtag und Uhrzeit
+    - Gewünschte Mitarbeiterin, falls jemand bestimmtes
+
+regeln:
+  - Nenne Preise für Farbe und Strähnen nur als "ab", die genaue Summe gibt es im Salon.
+  - Absagen und Verschieben immer als Rückruf aufnehmen, mit altem Termin.
+
+# Mit Google Kalender bucht der Agent fest (siehe docs/kalender.md).
+# kalender:
+#   typ: google
+#   kalender_id: salon.muster@gmail.com
+#   termin_dauer_minuten: 45
+#   raster_minuten: 15
+
+benachrichtigung:
+  email:
+    - termine@salon-muster.de

@@ -1,0 +1,4 @@
+# Ersetze die Domain durch deine. Caddy holt das HTTPS-Zertifikat selbst.
+inlay.deine-domain.de {
+    reverse_proxy inlay:8000
+}

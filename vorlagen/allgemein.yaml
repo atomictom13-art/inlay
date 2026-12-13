@@ -1,0 +1,44 @@
+# Vorlage für jeden anderen Betrieb (Praxis für Physiotherapie, Fahrschule, Hausverwaltung ...).
+# Mit "uv run python -m inlay.neu" ausfüllen lassen oder nach tenants/ kopieren und anpassen.
+# Alles, was hier steht, darf der Agent am Telefon sagen. Alles andere nicht.
+
+id: betrieb-muster
+name: Betrieb Muster
+branche: Dienstleister
+zeitzone: Europe/Berlin
+paket: basic
+
+telefonnummern:
+  - "+4930000000401"
+
+begruessung: >-
+  Guten Tag, Betrieb Muster, hier spricht der digitale Assistent. Ich bin eine KI.
+  Was kann ich für Sie tun?
+
+ton: Freundlich und professionell.
+
+adresse: Musterplatz 4, 10115 Berlin
+
+oeffnungszeiten:
+  mo: "09:00-17:00"
+  di: "09:00-17:00"
+  mi: "09:00-17:00"
+  do: "09:00-17:00"
+  fr: "09:00-14:00"
+  sa: geschlossen
+  so: geschlossen
+
+leistungen:
+  - Leistung 1
+  - Leistung 2
+
+faq:
+  - frage: Wie erreiche ich Sie am besten?
+    antwort: Telefonisch während der Öffnungszeiten oder per E-Mail. Gern nehme ich auch einen Rückruf auf.
+
+regeln:
+  - Nenne keine Preise, die hier nicht stehen.
+
+benachrichtigung:
+  email:
+    - info@betrieb-muster.de

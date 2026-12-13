@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>INLAY Steuerzentrale</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238b7bff'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='url(%23g)'/%3E%3Cpath d='M11 9v14M16 13v6M21 9v14' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/zentrale/static/style.css">
+</head>
+<body>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<!-- Anmeldung -->
+<section id="login" class="login" hidden>
+  <form class="login-card glass" id="login-form">
+    <div class="brand big"><span class="mark"></span><div><b>INLAY</b><small>Steuerzentrale</small></div></div>
+    <p class="muted">Melde dich mit deinem Admin-Passwort an (<code>INLAY_ADMIN_TOKEN</code> aus der .env).</p>
+    <label class="field"><span>Passwort</span><input type="password" id="login-pw" autocomplete="current-password" required autofocus></label>
+    <button class="btn primary wide" type="submit">Anmelden</button>
+    <p class="error" id="login-error" role="alert"></p>
+  </form>
+</section>
+
+<!-- Hauptansicht -->
+<div id="app" class="app" hidden>
+  <header class="topbar glass">
+    <div class="brand"><span class="mark"></span><div><b>INLAY</b><small>Steuerzentrale</small></div></div>
+    <button class="command" id="command-open" type="button">
+      <span class="spark"></span><span class="ph">Claude beauftragen: „Leg einen neuen Friseur an…“</span><kbd>Strg K</kbd>
+    </button>
+    <div class="top-right">
+      <span class="chip" id="model-chip"><span class="dot"></span><span id="model-name">Claude</span></span>
+      <button class="icon-btn" id="logout" title="Abmelden" type="button"></button>
+    </div>
+  </header>
+
+  <nav class="side glass" id="side" aria-label="Menü"></nav>
+
+  <main class="desktop" id="desktop">
+    <div class="desk-hint" id="desk-hint">
+      <h1>Willkommen in deiner Steuerzentrale</h1>
+      <p>Wähl im Menü, was du machen willst, oder gib Claude oben einen Auftrag. Mehrere Fenster gleichzeitig gehen auch.</p>
+    </div>
+  </main>
+
+  <footer class="taskbar glass">
+    <div class="tasks" id="tasks"></div>
+    <div class="task-actions">
+      <button class="btn ghost small" id="tile" type="button" title="Alle Fenster nebeneinander anordnen">Anordnen</button>
+      <span class="live" id="live"></span>
+    </div>
+  </footer>
+
+  <nav class="tabbar" id="tabbar" aria-label="Menü"></nav>
+</div>
+
+<!-- Handy: „Mehr“ -->
+<div class="sheet-wrap" id="more" hidden>
+  <div class="sheet" role="dialog" aria-label="Mehr">
+    <div class="sheet-grip"></div>
+    <div id="more-body" class="stack"></div>
+  </div>
+</div>
+
+<!-- Befehlszeile -->
+<div class="palette-wrap" id="palette" hidden>
+  <div class="palette glass">
+    <div class="palette-input"><span class="spark"></span><input id="palette-input" placeholder="Was soll Claude für dich erledigen?" autocomplete="off"></div>
+    <div class="palette-list" id="palette-list"></div>
+    <div class="palette-foot muted">Enter = neuer Claude-Chat mit diesem Auftrag · Esc = schließen</div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="/zentrale/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+# Vorlage Restaurant / Pizzeria / Imbiss.
+# Mit "uv run python -m inlay.neu" ausfüllen lassen oder nach tenants/ kopieren und anpassen.
+# Alles, was hier steht, darf der Agent am Telefon sagen. Alles andere nicht.
+
+id: restaurant-muster
+name: Restaurant Muster
+branche: Restaurant
+zeitzone: Europe/Berlin
+paket: basic
+
+telefonnummern:
+  - "+4930000000101"
+
+begruessung: >-
+  Guten Tag, Restaurant Muster, hier spricht der digitale Assistent. Ich bin eine KI.
+  Möchten Sie reservieren, bestellen oder haben Sie eine Frage?
+
+ton: Herzlich und locker, wie ein freundlicher Kellner. Kurz halten, die Leute haben Hunger.
+
+adresse: Musterstraße 1, 10115 Berlin
+
+oeffnungszeiten:
+  mo: geschlossen
+  di: "11:30-14:30, 17:30-22:00"
+  mi: "11:30-14:30, 17:30-22:00"
+  do: "11:30-14:30, 17:30-22:00"
+  fr: "11:30-14:30, 17:30-23:00"
+  sa: "17:00-23:00"
+  so: "12:00-21:00"
+
+leistungen:
+  - Tischreservierung
+  - Abholung, Bestellung per Telefon
+  - Lieferung im Umkreis von 5 km ab 20 Euro Bestellwert
+  - Feiern und Gruppen bis 40 Personen
+
+# Speisekarte, Allergene, Getränke: als Datei unter tenants/wissen/ ablegen.
+# wissen_dateien:
+#   - wissen/restaurant-muster-karte.md
+
+faq:
+  - frage: Haben Sie vegetarische oder vegane Gerichte?
+    antwort: Ja, mehrere vegetarische Gerichte und zwei vegane Pizzen.
+  - frage: Gibt es Parkplätze?
+    antwort: Direkt vor dem Haus gibt es einige Parkplätze, abends meist frei.
+  - frage: Kann man mit Karte zahlen?
+    antwort: Ja, mit EC-Karte, Kreditkarte und bar.
+  - frage: Ist das Restaurant barrierefrei?
+    antwort: Ja, der Eingang ist ebenerdig und es gibt ein barrierefreies WC.
+
+# Was der Agent bei jeder Art von Anliegen zusätzlich fragen muss.
+abfragen:
+  reservierung:
+    - Datum und Uhrzeit
+    - Anzahl der Personen
+    - Besondere Wünsche, z. B. Kinderstuhl oder Anlass
+  bestellung:
+    - Gerichte und Anzahl
+    - Abholung oder Lieferung, bei Lieferung die Adresse
+    - Gewünschte Uhrzeit
+
+regeln:
+  - Reservierungen sind erst fest, wenn das Restaurant sie bestätigt. Sag das dem Anrufer.
+  - Bei Allergien sag, dass die Küche das gern persönlich bespricht, und nimm einen Rückruf auf.
+  - Gruppen ab 10 Personen immer als Rückruf aufnehmen.
+
+uebergabe:
+  nummer: "+4930000000102"
+  nur_waehrend_oeffnungszeiten: true
+
+benachrichtigung:
+  email:
+    - info@restaurant-muster.de
+  # webhook:
+  #   - https://hook.eu2.make.com/...

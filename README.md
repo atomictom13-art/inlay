@@ -1,6 +1,6 @@
 # INLAY – AI phone assistant for local businesses
 
-> **About this project:** I developed INLAY myself. It is an experiment in how an AI phone agent for small businesses
+> **About this project:** I developed INLAY myself. It is an a working prototype of an AI phone agent for small and large businesses
 > can be built: speech in, speech out, structured capture of requests, and hand-off by e-mail or webhook.
 > The source code is public to **view**. Copying, running or reusing it requires written permission. See [LICENSE](LICENSE).
 >

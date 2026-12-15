@@ -280,7 +280,7 @@ def test_api_save_draft_and_voice(client, monkeypatch):
     assert r.json()["id"] == "neue-pizzeria"
     spoken = {}
 
-    async def fake_speak(settings, text, voice_id=""):
+    async def fake_speak(settings, text, voice_id="", info=None):
         spoken["text"] = text
         return b"ID3-mp3"
 
@@ -331,8 +331,11 @@ def test_demo_loads_example(zsettings, tmp_path, monkeypatch):
 
 
 # ------------------------------------------------------------ Fehler sichtbar machen
+REAL_CLIENT = livetest.httpx.AsyncClient
+
+
 def _fake_http(monkeypatch, handler):
-    real = livetest.httpx.AsyncClient
+    real = REAL_CLIENT
 
     def factory(*args, **kwargs):
         kwargs["transport"] = livetest.httpx.MockTransport(handler)
@@ -357,12 +360,12 @@ async def test_speak_retries_when_busy(zsettings, monkeypatch):
 
 
 @pytest.mark.parametrize("code,detail,expected", [
-    (401, {"status": "missing_permissions", "message": "missing text_to_speech"}, "Berechtigung"),
+    (401, {"status": "missing_permissions", "message": "missing text_to_speech"}, "Recht"),
     (401, {"status": "invalid_api_key"}, "ungültig"),
     (404, {"status": "voice_not_found"}, "Voice-ID"),
     (401, {"status": "quota_exceeded"}, "Guthaben"),
     (402, {"status": "payment_required",
-           "message": "Free users cannot use library voices"}, "Paket"),
+           "message": "Free users cannot use library voices"}, "Abo"),
 ])
 async def test_speak_explains_errors(zsettings, monkeypatch, code, detail, expected):
     _fake_http(monkeypatch, lambda r: livetest.httpx.Response(code, json={"detail": detail}))
@@ -392,3 +395,49 @@ async def test_check_reports_each_part(zsettings, monkeypatch):
 
     result = await livetest.check(zsettings, client=Broken())
     assert result["claude"]["ok"] is False and "Modell" in result["claude"]["text"]
+
+
+async def test_speak_falls_back_to_default_voice(zsettings, monkeypatch):
+    livetest._BROKEN_VOICES.clear()
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.path)
+        if livetest.DEFAULT_VOICE_ID in request.url.path:
+            return livetest.httpx.Response(200, content=b"ID3-sarah")
+        return livetest.httpx.Response(404, json={"detail": {"status": "voice_not_found"}})
+
+    _fake_http(monkeypatch, handler)
+    info = {}
+    assert await livetest.speak(zsettings, "Hallo", info=info) == b"ID3-sarah"
+    assert "Voice-ID" in info["ersatz"]
+    # zweiter Satz geht direkt an die Standardstimme
+    seen.clear()
+    assert await livetest.speak(zsettings, "Nochmal") == b"ID3-sarah"
+    assert len(seen) == 1
+    livetest._BROKEN_VOICES.clear()
+
+
+async def test_check_explains_voice_and_quota(zsettings, monkeypatch):
+    def handler(request):
+        if "subscription" in request.url.path:
+            return livetest.httpx.Response(200, json={
+                "tier": "free", "character_count": 9000, "character_limit": 10000})
+        if livetest.DEFAULT_VOICE_ID in request.url.path:
+            return livetest.httpx.Response(200, content=b"ID3")
+        return livetest.httpx.Response(404, json={"detail": {"status": "voice_not_found"}})
+
+    _fake_http(monkeypatch, handler)
+    ok = FakeClient()
+    ok.replies = [[_text("ok")]]
+    result = await livetest.check(zsettings, client=ok)
+    stimme = result["stimme"]
+    assert stimme["ok"] and stimme["warn"]
+    assert "Standardstimme" in stimme["text"] and "Copy voice ID" in stimme["text"]
+    assert "1.000 von 10.000" in stimme["text"]
+
+    _fake_http(monkeypatch, lambda r: livetest.httpx.Response(
+        401, json={"detail": {"status": "quota_exceeded"}}))
+    ok.replies = [[_text("ok")]]
+    result = await livetest.check(zsettings, client=ok)
+    assert not result["stimme"]["ok"] and "Subscription" in result["stimme"]["text"]

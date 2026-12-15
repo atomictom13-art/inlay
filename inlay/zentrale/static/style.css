@@ -539,3 +539,6 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .conn-row small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
 .conn-row.bad { border-color: rgba(251, 113, 133, .45); background: rgba(251, 113, 133, .07); }
 .conn-row.bad small { color: #fecdd3; }
+.conn-row.warn { border-color: rgba(251, 191, 36, .45); background: rgba(251, 191, 36, .07); }
+.conn-row.warn small { color: #fde68a; }
+.dot.warn { background: var(--warn); }

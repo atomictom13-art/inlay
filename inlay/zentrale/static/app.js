@@ -886,7 +886,7 @@ const Voice = {
     if (this.cache.has(key)) return this.cache.get(key);
     const once = async () => {
       const r = await fetch("/zentrale/api/stimme", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, id: tenantId }) });
-      if (r.ok) { const b = await r.blob(); if (b.size > 200) return b; throw new Error("Leere Antwort von der Stimme"); }
+      if (r.ok) { if (r.headers.get("X-Inlay-Ersatzstimme")) this.ersatz = true; const b = await r.blob(); if (b.size > 200) return b; throw new Error("Leere Antwort von der Stimme"); }
       const d = await r.json().catch(() => ({}));
       const err = new Error(d.detail || `Fehler ${r.status}`); err.status = r.status; throw err;
     };
@@ -1144,9 +1144,9 @@ APPS.live = {
       try {
         const r = await withTimeout(api("/livetest/pruefen", { method: "POST" }), 45000, "Der Server hat nicht geantwortet. Schläft er noch? In einer Minute nochmal.");
         const rows = [["claude", "KI (Claude)"], ["stimme", "Stimme (ElevenLabs)"], ["hoeren", "Zuhören am Handy"]];
-        checkBox.replaceChildren(...rows.map(([k, label]) => { const x = r[k] || {}; return el("div", { class: `conn-row ${x.ok ? "ok" : "bad"}` }, el("span", { class: `dot ${x.ok ? "on" : "off"}` }), el("div", {}, el("b", {}, label), el("small", {}, x.text || "")) ); }));
+        checkBox.replaceChildren(...rows.map(([k, label]) => { const x = r[k] || {}; return el("div", { class: `conn-row ${x.warn ? "warn" : x.ok ? "ok" : "bad"}` }, el("span", { class: `dot ${x.warn ? "warn" : x.ok ? "on" : "off"}` }), el("div", {}, el("b", {}, label), el("small", {}, x.text || "")) ); }));
         sessionStorage.setItem("inlay-check", JSON.stringify(r));
-        const bad = rows.filter(([k]) => !(r[k] || {}).ok).map(([, label]) => label);
+        const bad = rows.filter(([k]) => !(r[k] || {}).ok || (r[k] || {}).warn).map(([, label]) => label);
         if (bad.length) toast(`Problem bei: ${bad.join(", ")}. Details links unter „Verbindung“.`, "bad");
       } catch (err) { checkBox.replaceChildren(el("p", { class: "error" }, err.message)); }
       finally { checkBtn.disabled = false; }
@@ -1337,6 +1337,7 @@ APPS.live = {
       L.turn = t;
       t.q.onError = (msg) => { if (L.voiceWarned) return; L.voiceWarned = true; note(`Stimme: ${msg} Ich nehme so lange die Browser-Stimme.`, true); };
       t.q.onStart = () => {
+        if (Voice.ersatz && !L.ersatzWarned) { L.ersatzWarned = true; note("Deine eigene ElevenLabs-Stimme geht gerade nicht, deshalb spricht die Standardstimme. Warum, steht links unter „Verbindung“."); }
         if (L.turn !== t || t.speaking) return;
         t.speaking = true;
         setOrb("speaking", barge.checked && Voice.modeNow && Voice.modeNow !== "diktat" ? "Agent spricht · einfach reinreden" : "Agent spricht · zum Unterbrechen tippen");
@@ -1497,7 +1498,7 @@ APPS.live = {
 
     // Start
     if (!sessionStorage.getItem("inlay-check")) runCheck();
-    else { try { const r = JSON.parse(sessionStorage.getItem("inlay-check")); if (!(r.claude.ok && r.stimme.ok)) runCheck(); } catch { /* egal */ } }
+    else { try { const r = JSON.parse(sessionStorage.getItem("inlay-check")); if (!(r.claude.ok && r.stimme.ok && !r.stimme.warn)) runCheck(); } catch { /* egal */ } }
     ensureTenants().then(async () => {
       if (!L.tenantId) L.tenantId = (state.tenants.find((t) => t.id === "pizzeria-roma") || state.tenants[0] || {}).id || "";
       fillPick(); await loadTenant();

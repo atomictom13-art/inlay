@@ -883,10 +883,11 @@ const Voice = {
   // Geht es nicht, steht der Grund in lastError (wird im Gespräch angezeigt).
   load(text, tenantId) {
     const trial = localStorage.getItem("inlay-stimme") || "";
-    const key = `${tenantId}|${trial}|${text}`;
+    const klang = localStorage.getItem("inlay-klang") === "studio" ? "studio" : "telefon";
+    const key = `${tenantId}|${trial}|${klang}|${text}`;
     if (this.cache.has(key)) return this.cache.get(key);
     const once = async () => {
-      const r = await fetch("/zentrale/api/stimme", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, id: tenantId, stimme: trial }) });
+      const r = await fetch("/zentrale/api/stimme", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, id: tenantId, stimme: trial, klang }) });
       if (r.ok) { if (r.headers.get("X-Inlay-Ersatzstimme")) this.ersatz = true; const b = await r.blob(); if (b.size > 200) return b; throw new Error("Leere Antwort von der Stimme"); }
       const d = await r.json().catch(() => ({}));
       const err = new Error(d.detail || `Fehler ${r.status}`); err.status = r.status; throw err;
@@ -1173,6 +1174,50 @@ APPS.live = {
       voiceInfo.textContent = Voice.ersatz ? "Diese Voice-ID geht mit deinem Konto nicht (oft: Stimme nur mit bezahltem Paket). Du hörst die Standardstimme Sarah." : (id ? "So klingt sie. Gefällt sie dir, trag die ID bei Render als ELEVENLABS_VOICE_ID ein, damit sie auch am Telefon gilt." : "Das ist die Stimme aus Render.");
       Voice.stop(); Voice.playBlob(blob, Voice.token);
     });
+    // Eigene Stimme bauen: ElevenLabs erzeugt drei neue deutsche Stimmen, du nimmst eine.
+    const presets = [["giulia", "Giulia, freundlich, Anfang 30"], ["marco", "Marco, locker, Mitte 40"], ["lena", "Lena, ruhig, Empfang"], ["jonas", "Jonas, jung, gut gelaunt"], ["eigene", "Eigene Beschreibung …"]];
+    const presetSel = el("select", {}, ...presets.map(([v, t]) => el("option", { value: v }, t)));
+    const descInput = el("textarea", { rows: 2, placeholder: "Wie soll sie klingen? Zum Beispiel: Frau, Mitte 20, aus dem Ruhrpott, herzlich und schnell", style: "display:none" });
+    const buildBtn = el("button", { class: "btn small primary", type: "button" }, "3 Stimmen erzeugen");
+    const buildInfo = el("small", { class: "muted" }, "Klingt wie ein echter Mensch am Telefon, mit deutscher Muttersprache. Kostet ein paar hundert Zeichen von deinem ElevenLabs-Guthaben.");
+    const buildList = el("div", { class: "stack", style: "gap:6px" });
+    const buildBox = el("div", { class: "stack", style: "gap:6px" }, presetSel, descInput, buildBtn, buildList, buildInfo);
+    presetSel.addEventListener("change", () => { descInput.style.display = presetSel.value === "eigene" ? "" : "none"; });
+    let buildAudio = null;
+    buildBtn.addEventListener("click", async () => {
+      const custom = presetSel.value === "eigene";
+      if (custom && descInput.value.trim().length < 20) { buildInfo.textContent = "Beschreib die Stimme bitte etwas genauer (mindestens 20 Zeichen)."; return; }
+      Voice.unlock();
+      buildBtn.disabled = true; buildList.replaceChildren(); buildInfo.textContent = "ElevenLabs baut drei Stimmen, das dauert etwa 20 Sekunden …";
+      try {
+        const d = await api("/stimme/entwerfen", { method: "POST", body: { vorlage: custom ? "" : presetSel.value, beschreibung: custom ? descInput.value : "" } });
+        if (!d.stimmen.length) throw new ApiError("ElevenLabs hat keine Stimme geliefert. Bitte nochmal.");
+        d.stimmen.forEach((s, i) => {
+          const play = el("button", { class: "btn small", type: "button" }, icon("mic"), `Stimme ${i + 1} anhören`);
+          const take = el("button", { class: "btn small primary", type: "button" }, "Diese nehmen");
+          play.addEventListener("click", () => {
+            if (buildAudio) buildAudio.pause();
+            buildAudio = Voice.player || (Voice.player = new Audio()); buildAudio.playsInline = true; buildAudio.src = s.audio; buildAudio.play().catch(() => {});
+          });
+          take.addEventListener("click", async () => {
+            take.disabled = true; buildInfo.textContent = "Speichere die Stimme in deinem ElevenLabs-Konto …";
+            try {
+              const r = await api("/stimme/speichern", { method: "POST", body: { stimme: s.id, vorlage: custom ? "" : presetSel.value, beschreibung: custom ? descInput.value : "", name: custom ? "Eigene" : "", id: L.tenantId } });
+              localStorage.setItem("inlay-stimme", r.voice_id); voiceInput.value = r.voice_id; Voice.cache.clear(); Voice.ersatz = false;
+              buildList.replaceChildren();
+              const copy = el("button", { class: "btn small", type: "button" }, "Voice-ID kopieren");
+              copy.addEventListener("click", () => { navigator.clipboard && navigator.clipboard.writeText(r.voice_id).then(() => { copy.textContent = "Kopiert"; }).catch(() => {}); });
+              buildList.append(el("div", { class: "row" }, el("code", {}, r.voice_id), copy));
+              buildInfo.textContent = "Fertig. Der Live-Test spricht jetzt mit dieser Stimme. Damit sie auch am Telefon und nach einem Neustart gilt: auf render.com → dein Dienst → „Environment“ → ELEVENLABS_VOICE_ID durch diese ID ersetzen → „Save Changes“.";
+            } catch (e) { take.disabled = false; buildInfo.textContent = `Geht nicht: ${e.message}`; }
+          });
+          buildList.append(el("div", { class: "row" }, play, take));
+        });
+        buildInfo.textContent = "Hör dir alle drei an und nimm die beste. Gefällt dir keine, einfach nochmal erzeugen.";
+      } catch (e) { buildInfo.textContent = `Geht nicht: ${e.message}`; }
+      buildBtn.disabled = false;
+    });
+
     voiceReset.addEventListener("click", () => { voiceInput.value = ""; localStorage.removeItem("inlay-stimme"); Voice.cache.clear(); Voice.ersatz = false; voiceInfo.textContent = "Leer = die Stimme aus Render (ELEVENLABS_VOICE_ID)."; });
     const left = el("aside", { class: "live-left" },
       el("div", { class: "h" }, "Wer geht ran?"),
@@ -1183,6 +1228,7 @@ APPS.live = {
         el("small", {}, "Name, Branche, Zeiten, Preise und was der Agent tun soll. Claude baut daraus den Agenten.")),
       draftBtn, draftInfo,
       el("div", { class: "h", style: "margin-top:10px" }, "Verbindung"), checkBox, checkBtn,
+      el("div", { class: "h", style: "margin-top:10px" }, "Eigene Stimme bauen"), buildBox,
       el("div", { class: "h", style: "margin-top:10px" }, "Andere Stimme ausprobieren"), voiceBox);
 
     // --- Mitte: Anruf
@@ -1197,6 +1243,9 @@ APPS.live = {
     const savedBarge = localStorage.getItem("inlay-reinreden2");
     const barge = el("input", { type: "checkbox", checked: savedBarge ? savedBarge === "1" : !Voice.isTouch });
     barge.addEventListener("change", () => localStorage.setItem("inlay-reinreden2", barge.checked ? "1" : "0"));
+    // Telefonklang: klingt wie ein echter Anruf (Telefonleitung, leiser Raum) statt Tonstudio.
+    const phoneSound = el("input", { type: "checkbox", checked: localStorage.getItem("inlay-klang") !== "studio" });
+    phoneSound.addEventListener("change", () => { localStorage.setItem("inlay-klang", phoneSound.checked ? "telefon" : "studio"); Voice.cache.clear(); });
     const partial = el("div", { class: "partial" });
     const log = el("div", { class: "live-log" });
     const input = el("input", { placeholder: "Oder hier als Anrufer tippen und Enter…", disabled: true });
@@ -1206,7 +1255,8 @@ APPS.live = {
         el("div", { class: "controls" }, micBtn, callBtn),
         el("div", { class: "call-opts" },
           el("label", { class: "check small-check", title: "Nach jeder Antwort automatisch zuhören" }, handsFree, "Freisprechen"),
-          el("label", { class: "check small-check", title: "Wenn du redest, während der Agent spricht, hört er sofort auf. Mit Kopfhörern am besten." }, barge, Voice.isTouch ? "Reinreden (mit Kopfhörern)" : "Reinreden erlaubt")), partial),
+          el("label", { class: "check small-check", title: "Wenn du redest, während der Agent spricht, hört er sofort auf. Mit Kopfhörern am besten." }, barge, Voice.isTouch ? "Reinreden (mit Kopfhörern)" : "Reinreden erlaubt"),
+          el("label", { class: "check small-check", title: "Klingt wie ein echter Anruf: Telefonleitung und ganz leiser Raum, statt Tonstudio" }, phoneSound, "Telefonklang")), partial),
       log, hint,
       el("div", { class: "live-input" }, input, el("button", { class: "btn", type: "button", onclick: () => sendTyped() }, "Senden")));
 

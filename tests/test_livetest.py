@@ -280,7 +280,7 @@ def test_api_save_draft_and_voice(client, monkeypatch):
     assert r.json()["id"] == "neue-pizzeria"
     spoken = {}
 
-    async def fake_speak(settings, text, voice_id="", info=None):
+    async def fake_speak(settings, text, voice_id="", info=None, **kw):
         spoken["text"] = text
         return b"ID3-mp3"
 
@@ -356,7 +356,7 @@ async def test_speak_retries_when_busy(zsettings, monkeypatch):
     _fake_http(monkeypatch, handler)
     assert await livetest.speak(zsettings, "Hallo") == b"ID3-audio"
     assert len(calls) == 2
-    assert "voice_settings" not in json.loads(calls[0].content)
+    assert json.loads(calls[0].content)["voice_settings"]["stability"] == 0.4
 
 
 @pytest.mark.parametrize("code,detail,expected", [
@@ -468,7 +468,7 @@ async def test_speak_falls_back_to_safe_model(zsettings, monkeypatch):
 def test_api_voice_trial_id(client, monkeypatch):
     got = {}
 
-    async def fake_speak(settings, text, voice_id="", info=None):
+    async def fake_speak(settings, text, voice_id="", info=None, **kw):
         got["voice"] = voice_id
         return b"ID3"
 
@@ -478,3 +478,83 @@ def test_api_voice_trial_id(client, monkeypatch):
     assert r.status_code == 200 and got["voice"] == "abcDEF1234567890XYZa"
     r = client.post("/zentrale/api/stimme", json={"text": "Hallo", "stimme": "../etc"})
     assert r.status_code == 400
+
+
+async def test_speak_phone_sound_returns_wav(zsettings, monkeypatch):
+    import io
+    import wave
+
+    seen = {}
+
+    def handler(request):
+        seen["format"] = request.url.params["output_format"]
+        return livetest.httpx.Response(200, content=b"\x10\x00" * 8000)
+
+    _fake_http(monkeypatch, handler)
+    audio = await livetest.speak(zsettings, "Hallo", telefon=True)
+    assert seen["format"] == "pcm_8000" and audio[:4] == b"RIFF"
+    with wave.open(io.BytesIO(audio)) as wav:
+        assert wav.getframerate() == 8000 and wav.getnframes() > 8000
+
+
+async def test_speak_phone_sound_falls_back_to_mp3(zsettings, monkeypatch):
+    formats = []
+
+    def handler(request):
+        formats.append(request.url.params["output_format"])
+        if formats[-1].startswith("pcm"):
+            return livetest.httpx.Response(403, json={"detail": {
+                "status": "output_format_not_allowed", "message": "output format not allowed"}})
+        return livetest.httpx.Response(200, content=b"ID3-mp3")
+
+    _fake_http(monkeypatch, handler)
+    assert await livetest.speak(zsettings, "Hallo", telefon=True) == b"ID3-mp3"
+    assert formats == ["pcm_8000", "mp3_44100_128"]
+
+
+def test_api_voice_phone_sound_is_wav(client, monkeypatch):
+    async def fake_speak(settings, text, voice_id="", info=None, telefon=False):
+        return livetest.phone_sound(b"\x00\x00" * 100) if telefon else b"ID3"
+
+    monkeypatch.setattr(livetest, "speak", fake_speak)
+    r = client.post("/zentrale/api/stimme", json={"text": "Hallo", "klang": "telefon"})
+    assert r.headers["content-type"] == "audio/wav"
+    r = client.post("/zentrale/api/stimme", json={"text": "Hallo"})
+    assert r.headers["content-type"] == "audio/mpeg"
+
+
+async def test_design_and_save_voice(zsettings, monkeypatch):
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append((request.url.path, body))
+        if request.url.path.endswith("/design"):
+            if body["model_id"] == "eleven_ttv_v4":
+                return livetest.httpx.Response(
+                    422, json={"detail": {"message": "model not allowed"}})
+            return livetest.httpx.Response(200, json={"previews": [
+                {"generated_voice_id": f"gen{i}abc", "audio_base_64": "SUQz",
+                 "media_type": "audio/mpeg"} for i in range(3)]})
+        return livetest.httpx.Response(200, json={"voice_id": "newVoice123456"})
+
+    _fake_http(monkeypatch, handler)
+    previews = await livetest.design_voices(zsettings, "marco")
+    assert [p["id"] for p in previews] == ["gen0abc", "gen1abc", "gen2abc"]
+    assert previews[0]["audio"].startswith("data:audio/mpeg;base64,")
+    assert [c[1]["model_id"] for c in calls] == ["eleven_ttv_v4", "eleven_multilingual_ttv_v2"]
+    assert "Native German" in calls[0][1]["voice_description"] and len(calls[0][1]["text"]) >= 100
+    voice_id = await livetest.save_designed_voice(zsettings, "gen1abc", "INLAY Marco", "")
+    assert voice_id == "newVoice123456" and calls[-1][1]["generated_voice_id"] == "gen1abc"
+    with pytest.raises(livetest.ZentraleError):
+        await livetest.design_voices(zsettings, description="zu kurz")
+
+
+def test_api_save_voice_sets_tenant(client, monkeypatch):
+    async def fake_save(settings, generated_id, name, description):
+        return "savedVoice12345"
+
+    monkeypatch.setattr(livetest, "save_designed_voice", fake_save)
+    r = client.post("/zentrale/api/stimme/speichern",
+                    json={"stimme": "gen1abc", "vorlage": "giulia", "id": "pizzeria-roma"})
+    assert r.status_code == 200 and r.json()["voice_id"] == "savedVoice12345"

@@ -622,3 +622,23 @@ def test_api_take_voice(client, monkeypatch):
     assert r.status_code == 200 and r.json()["voice_id"] == "added123456"
     r = client.post("/zentrale/api/stimmen/nehmen", json={"stimme": "../x"})
     assert r.status_code == 400
+
+
+async def test_voice_catalog_without_voices_permission(zsettings, monkeypatch):
+    livetest._CATALOG.update(at=0.0, data=None)
+
+    def handler(request):
+        return livetest.httpx.Response(401, json={"detail": {
+            "status": "missing_permissions", "message": "missing voices_read"}})
+
+    _fake_http(monkeypatch, handler)
+    data = await livetest.voice_catalog(zsettings)
+    names = [v["name"] for v in data["standard"]]
+    assert "Eric" in names and data["standard"][0]["id"] == "cjVigY5qzO86Huf0OWal"
+    assert data["stimmen"] == [] and data["eigene"] == [] and "Voices" in data["hinweis"]
+
+
+def test_api_take_standard_voice(client):
+    r = client.post("/zentrale/api/stimmen/nehmen",
+                    json={"stimme": "cjVigY5qzO86Huf0OWal", "name": "Eric", "id": "pizzeria-roma"})
+    assert r.status_code == 200 and r.json()["voice_id"] == "cjVigY5qzO86Huf0OWal"

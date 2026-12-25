@@ -881,8 +881,8 @@ const Voice = {
   },
   // Stimme vom Server laden (mit kleinem Zwischenspeicher, z. B. für die Begrüßung).
   // Geht es nicht, steht der Grund in lastError (wird im Gespräch angezeigt).
-  load(text, tenantId) {
-    const trial = localStorage.getItem("inlay-stimme") || "";
+  load(text, tenantId, voiceId) {
+    const trial = voiceId || localStorage.getItem("inlay-stimme") || "";
     const klang = localStorage.getItem("inlay-klang") === "studio" ? "studio" : "telefon";
     const key = `${tenantId}|${trial}|${klang}|${text}`;
     if (this.cache.has(key)) return this.cache.get(key);
@@ -1179,8 +1179,18 @@ APPS.live = {
     const pickList = el("div", { class: "stack voice-pick", style: "gap:4px" });
     const pickBox = el("div", { class: "stack", style: "gap:6px" }, pickList, pickInfo);
     let pickAudio = null;
-    const playPreview = (url) => {
-      Voice.stop(); if (pickAudio) pickAudio.pause();
+    const playPreview = async (v, btn) => {
+      Voice.unlock(); Voice.stop(); if (pickAudio) pickAudio.pause();
+      let url = v.preview;
+      if (!url) {
+        // Standardstimmen: kurze Hörprobe auf Deutsch, so wie sie am Telefon klingt.
+        btn.disabled = true; pickInfo.textContent = `Lade ${v.name} …`;
+        const blob = await Voice.load(`Ja, hallo! Hier ist ${v.name}. Was darf's denn sein?`, L.tenantId, v.id);
+        btn.disabled = false;
+        if (!blob) { pickInfo.textContent = `Geht nicht: ${Voice.lastError || "unbekannter Fehler"}`; return; }
+        pickInfo.textContent = "▶ zum Anhören, „Nehmen“ zum Übernehmen.";
+        url = URL.createObjectURL(blob);
+      }
       pickAudio = Voice.player || (Voice.player = new Audio()); pickAudio.playsInline = true; pickAudio.src = url; pickAudio.play().catch(() => {});
     };
     const takeVoice = async (v, btn) => {
@@ -1205,27 +1215,29 @@ APPS.live = {
     const voiceRow = (v) => {
       const play = el("button", { class: "btn small ghost", type: "button", title: "Anhören", "aria-label": `${v.name} anhören` }, "▶");
       const take = el("button", { class: "btn small", type: "button" }, "Nehmen");
-      play.addEventListener("click", () => playPreview(v.preview));
+      play.addEventListener("click", () => playPreview(v, play));
       take.addEventListener("click", () => takeVoice(v, take));
       const tag = v.gratis === false ? el("span", { class: "badge plan", title: "Braucht ein bezahltes ElevenLabs-Paket" }, "Starter") : null;
-      return el("div", { class: "row", style: "gap:6px;align-items:center" }, v.preview ? play : null,
+      return el("div", { class: "row", style: "gap:6px;align-items:center" }, (v.preview || v.standard) ? play : null,
         el("div", { style: "flex:1;min-width:0" }, el("b", {}, v.name, " "), tag, el("div", { class: "muted small" }, v.info || "")), take);
     };
     const loadPicks = async () => {
       try {
         const d = await api("/stimmen/auswahl");
         const women = d.stimmen.filter((v) => v.geschlecht === "female"), men = d.stimmen.filter((v) => v.geschlecht !== "female");
+        const std = d.standard || [];
         pickList.replaceChildren(
           ...(d.eigene.length ? [el("div", { class: "muted small" }, "Deine Stimmen"), ...d.eigene.map(voiceRow)] : []),
-          ...(women.length ? [el("div", { class: "muted small" }, "Frauen"), ...women.map(voiceRow)] : []),
-          ...(men.length ? [el("div", { class: "muted small" }, "Männer"), ...men.map(voiceRow)] : []));
+          ...(std.length ? [el("div", { class: "muted small" }, "Standardstimmen (gehen immer, auch gratis)"), ...std.map(voiceRow)] : []),
+          ...(women.length ? [el("div", { class: "muted small" }, "Deutsche Stimmen: Frauen"), ...women.map(voiceRow)] : []),
+          ...(men.length ? [el("div", { class: "muted small" }, "Deutsche Stimmen: Männer"), ...men.map(voiceRow)] : []));
         pickInfo.textContent = d.gratis
           ? "▶ zum Anhören, „Nehmen“ zum Übernehmen. Im Gratis-Paket gehen manche Stimmen nicht, das siehst du gleich beim Nehmen. Mit Starter (etwa 6 $ im Monat) gehen alle."
           : "▶ zum Anhören, „Nehmen“ zum Übernehmen.";
-        if (!d.stimmen.length && !d.eigene.length) pickInfo.textContent = "ElevenLabs hat keine Stimmen geliefert. Baue dir unten eine eigene.";
+        if (d.hinweis) pickInfo.textContent += ` ${d.hinweis}`;
       } catch (e) { pickInfo.textContent = `Stimmen laden geht nicht: ${e.message}`; }
     };
-    if (state.me && state.me.stimme_bereit) loadPicks(); else pickInfo.textContent = "Erst ELEVENLABS_API_KEY bei Render eintragen.";
+    if (!state.me || state.me.stimme_bereit !== false) loadPicks(); else pickInfo.textContent = "Erst ELEVENLABS_API_KEY bei Render eintragen.";
 
     // Eigene Stimme bauen: ElevenLabs erzeugt drei neue deutsche Stimmen, du nimmst eine.
     const presets = [["giulia", "Giulia, freundlich, Anfang 30"], ["marco", "Marco, locker, Mitte 40"], ["lena", "Lena, ruhig, Empfang"], ["jonas", "Jonas, jung, gut gelaunt"], ["eigene", "Eigene Beschreibung …"]];

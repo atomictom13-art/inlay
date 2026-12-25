@@ -655,27 +655,57 @@ def _pick(voices: list[dict], count: int) -> list[dict]:
     return picked
 
 
+# Standardstimmen von ElevenLabs: gehen in jedem Paket (auch gratis) und brauchen nur das
+# Recht „Text to Speech“. Mit v4 Turbo sprechen sie gut Deutsch.
+PREMADE_VOICES = [
+    ("cjVigY5qzO86Huf0OWal", "Eric", "male", "Mann, ruhig, vertrauenswürdig"),
+    ("iP95p4xoKVk53GoZ742B", "Chris", "male", "Mann, locker, bodenständig"),
+    ("TX3LPaxmHKxFdv7VPQ9g", "Liam", "male", "Mann, jung, gut gelaunt"),
+    ("bIHbv24MWmeRgasZH58o", "Will", "male", "Mann, entspannt, freundlich"),
+    ("nPczCjzI2devNBz1zQrb", "Brian", "male", "Mann, tief, angenehm"),
+    ("EXAVITQu4vr4xnSDxMaL", "Sarah", "female", "Frau, sanft, freundlich"),
+    ("cgSgspJ2msm6clMCkdW9", "Jessica", "female", "Frau, jung, verspielt"),
+    ("FGY2WhTYpPnrIDTdsKH5", "Laura", "female", "Frau, jung, locker"),
+    ("Xb7hH8MSUJpSbSDYk0k2", "Alice", "female", "Frau, klar, sympathisch"),
+    ("XrExE9yKIg1WjnnlVkGX", "Matilda", "female", "Frau, warm, freundlich"),
+]
+
+
+def premade_voices() -> list[dict]:
+    return [{"id": vid, "name": name, "geschlecht": gender, "info": info, "preview": "",
+             "gratis": True, "standard": True} for vid, name, gender, info in PREMADE_VOICES]
+
+
 async def voice_catalog(settings: Settings) -> dict:
-    """Ein paar gute deutsche Stimmen (Frauen und Männer) und die eigenen Stimmen."""
+    """Stimmen zur Auswahl: Standardstimmen (gehen immer), eigene und gute deutsche Stimmen
+    aus der Bibliothek. Fehlt ein Recht am Schlüssel, fehlt nur dieser Teil."""
     if not settings.elevenlabs_api_key:
         raise VoiceError("ELEVENLABS_API_KEY fehlt auf dem Server.", "schluessel")
     headers = {"xi-api-key": settings.elevenlabs_api_key}
     now = time.monotonic()
     library = _CATALOG["data"] if _CATALOG["data"] and now - _CATALOG["at"] < CATALOG_FOR else None
+    own: list[dict] = []
+    hint = ""
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             if library is None:
-                library = []
+                found: list[dict] = []
                 for gender in ("female", "male"):
                     response = await client.get(
                         "https://api.elevenlabs.io/v1/shared-voices", headers=headers,
                         params={"language": "de", "gender": gender, "page_size": 60,
                                 "sort": "usage_character_count_1y"})
                     if response.status_code >= 400:
-                        raise _eleven_error(response, "Voices")
-                    library += _pick(response.json().get("voices") or [], 6)
-                _CATALOG.update(at=now, data=library)
-            own = []
+                        logger.info(f"Stimmen-Bibliothek: {response.status_code} "
+                                    f"{response.text[:200]}")
+                        found = []
+                        hint = ("Mehr deutsche Stimmen gibt es, wenn dein ElevenLabs-Schlüssel "
+                                "bei „Voices“ das Recht „Write“ hat.")
+                        break
+                    found += _pick(response.json().get("voices") or [], 6)
+                library = found
+                if found:
+                    _CATALOG.update(at=now, data=found)
             response = await client.get("https://api.elevenlabs.io/v2/voices", headers=headers,
                                         params={"page_size": 50})
             if response.status_code < 400:
@@ -686,11 +716,14 @@ async def voice_catalog(settings: Settings) -> dict:
                                     "preview": str(v.get("preview_url") or ""),
                                     "info": "deine Stimme"})
     except httpx.HTTPError as exc:
-        raise VoiceError("ElevenLabs ist gerade nicht erreichbar. Bitte gleich nochmal.") from exc
+        logger.warning(f"Stimmenliste: ElevenLabs nicht erreichbar: {exc!r}")
+        library = library or []
+        hint = "ElevenLabs war gerade nicht erreichbar, darum nur die Standardstimmen."
     match = re.match(r"Abo: (\w+)", await _subscription(settings))
     tier = match.group(1).lower() if match else ""
-    return {"stimmen": library, "eigene": [v for v in own if v["id"]], "abo": tier,
-            "gratis": tier in ("", "free")}
+    return {"standard": premade_voices(), "stimmen": library or [],
+            "eigene": [v for v in own if v["id"]], "abo": tier,
+            "gratis": tier in ("", "free"), "hinweis": hint}
 
 
 async def add_library_voice(settings: Settings, owner: str, voice_id: str, name: str) -> str:

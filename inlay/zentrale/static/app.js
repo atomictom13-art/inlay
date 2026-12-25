@@ -882,10 +882,11 @@ const Voice = {
   // Stimme vom Server laden (mit kleinem Zwischenspeicher, z. B. für die Begrüßung).
   // Geht es nicht, steht der Grund in lastError (wird im Gespräch angezeigt).
   load(text, tenantId) {
-    const key = `${tenantId}|${text}`;
+    const trial = localStorage.getItem("inlay-stimme") || "";
+    const key = `${tenantId}|${trial}|${text}`;
     if (this.cache.has(key)) return this.cache.get(key);
     const once = async () => {
-      const r = await fetch("/zentrale/api/stimme", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, id: tenantId }) });
+      const r = await fetch("/zentrale/api/stimme", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, id: tenantId, stimme: trial }) });
       if (r.ok) { if (r.headers.get("X-Inlay-Ersatzstimme")) this.ersatz = true; const b = await r.blob(); if (b.size > 200) return b; throw new Error("Leere Antwort von der Stimme"); }
       const d = await r.json().catch(() => ({}));
       const err = new Error(d.detail || `Fehler ${r.status}`); err.status = r.status; throw err;
@@ -1152,6 +1153,27 @@ APPS.live = {
       finally { checkBtn.disabled = false; }
     }
     checkBtn.addEventListener("click", runCheck);
+
+    // Andere Stimme ausprobieren: Voice-ID einfügen, sofort hören, ohne Render umzustellen.
+    const voiceInput = el("input", { placeholder: "Voice-ID aus ElevenLabs einfügen", value: localStorage.getItem("inlay-stimme") || "", autocomplete: "off", spellcheck: "false" });
+    const voiceInfo = el("small", { class: "muted" }, localStorage.getItem("inlay-stimme") ? "Diese Stimme gilt nur hier im Live-Test, in diesem Browser." : "Leer = die Stimme aus Render (ELEVENLABS_VOICE_ID).");
+    const voiceTry = el("button", { class: "btn small", type: "button" }, icon("mic"), "Probehören");
+    const voiceReset = el("button", { class: "btn small ghost", type: "button" }, "Zurück zur Standard-Stimme");
+    const voiceBox = el("div", { class: "stack", style: "gap:6px" }, voiceInput, el("div", { class: "row" }, voiceTry, voiceReset), voiceInfo);
+    voiceTry.addEventListener("click", async () => {
+      const id = voiceInput.value.trim();
+      if (id && !/^[A-Za-z0-9]{8,40}$/.test(id)) { voiceInfo.textContent = "Die Voice-ID sieht nicht richtig aus: nur Buchstaben und Zahlen, etwa 20 Zeichen."; return; }
+      if (id) localStorage.setItem("inlay-stimme", id); else localStorage.removeItem("inlay-stimme");
+      Voice.unlock(); Voice.cache.clear(); Voice.ersatz = false; Voice.lastError = "";
+      voiceTry.disabled = true; voiceInfo.textContent = "Lade Stimme…";
+      const name = (L.tenant && L.tenant.name) || "Pizzeria Roma";
+      const blob = await Voice.load(`Guten Tag, ${name}, was kann ich für Sie tun? Möchten Sie etwas bestellen?`, L.tenantId);
+      voiceTry.disabled = false;
+      if (!blob) { voiceInfo.textContent = `Geht nicht: ${Voice.lastError || "unbekannter Fehler"}`; return; }
+      voiceInfo.textContent = Voice.ersatz ? "Diese Voice-ID geht mit deinem Konto nicht (oft: Stimme nur mit bezahltem Paket). Du hörst die Standardstimme Sarah." : (id ? "So klingt sie. Gefällt sie dir, trag die ID bei Render als ELEVENLABS_VOICE_ID ein, damit sie auch am Telefon gilt." : "Das ist die Stimme aus Render.");
+      Voice.stop(); Voice.playBlob(blob, Voice.token);
+    });
+    voiceReset.addEventListener("click", () => { voiceInput.value = ""; localStorage.removeItem("inlay-stimme"); Voice.cache.clear(); Voice.ersatz = false; voiceInfo.textContent = "Leer = die Stimme aus Render (ELEVENLABS_VOICE_ID)."; });
     const left = el("aside", { class: "live-left" },
       el("div", { class: "h" }, "Wer geht ran?"),
       el("label", { class: "field" }, el("span", {}, "Vorhandener Betrieb"), pick),
@@ -1160,7 +1182,8 @@ APPS.live = {
       el("label", { class: "field" }, el("span", {}, "Eigenes Unternehmen beschreiben"), desc,
         el("small", {}, "Name, Branche, Zeiten, Preise und was der Agent tun soll. Claude baut daraus den Agenten.")),
       draftBtn, draftInfo,
-      el("div", { class: "h", style: "margin-top:10px" }, "Verbindung"), checkBox, checkBtn);
+      el("div", { class: "h", style: "margin-top:10px" }, "Verbindung"), checkBox, checkBtn,
+      el("div", { class: "h", style: "margin-top:10px" }, "Andere Stimme ausprobieren"), voiceBox);
 
     // --- Mitte: Anruf
     const orb = el("div", { class: "orb idle" }, el("i"), el("i"), el("i"), el("b"));

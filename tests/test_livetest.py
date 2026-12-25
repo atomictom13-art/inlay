@@ -441,3 +441,40 @@ async def test_check_explains_voice_and_quota(zsettings, monkeypatch):
     ok.replies = [[_text("ok")]]
     result = await livetest.check(zsettings, client=ok)
     assert not result["stimme"]["ok"] and "Subscription" in result["stimme"]["text"]
+
+
+async def test_speak_falls_back_to_safe_model(zsettings, monkeypatch):
+    livetest._BROKEN_MODELS.clear()
+    settings = replace(zsettings, elevenlabs_model="eleven_v4_turbo")
+    models = []
+
+    def handler(request):
+        model = json.loads(request.content)["model_id"]
+        models.append(model)
+        if model == "eleven_v4_turbo":
+            return livetest.httpx.Response(400, json={"detail": {
+                "status": "model_not_found", "message": "Model not available"}})
+        return livetest.httpx.Response(200, content=b"ID3-flash")
+
+    _fake_http(monkeypatch, handler)
+    assert await livetest.speak(settings, "Hallo") == b"ID3-flash"
+    assert models == ["eleven_v4_turbo", livetest.FALLBACK_MODEL]
+    models.clear()
+    await livetest.speak(settings, "Nochmal")
+    assert models == [livetest.FALLBACK_MODEL]
+    livetest._BROKEN_MODELS.clear()
+
+
+def test_api_voice_trial_id(client, monkeypatch):
+    got = {}
+
+    async def fake_speak(settings, text, voice_id="", info=None):
+        got["voice"] = voice_id
+        return b"ID3"
+
+    monkeypatch.setattr(livetest, "speak", fake_speak)
+    trial = {"text": "Hallo", "stimme": "abcDEF1234567890XYZa"}
+    r = client.post("/zentrale/api/stimme", json=trial)
+    assert r.status_code == 200 and got["voice"] == "abcDEF1234567890XYZa"
+    r = client.post("/zentrale/api/stimme", json={"text": "Hallo", "stimme": "../etc"})
+    assert r.status_code == 400

@@ -376,6 +376,8 @@ def _eleven_error(response: httpx.Response, what: str) -> VoiceError:
                                "(Stimme aus der Voice Library).")
     elif code == 429:
         art, text = "ausgelastet", "ElevenLabs ist gerade ausgelastet."
+    elif code in (400, 422) and ("model" in low or "language" in low or not low.strip()):
+        art, text = "modell", "Das eingestellte ElevenLabs-Modell geht mit diesem Konto nicht."
     else:
         art, text = "sonst", f"ElevenLabs antwortet mit Fehler {code}."
     if message and message.lower() not in text.lower():
@@ -414,15 +416,34 @@ async def speak(settings: Settings, text: str, voice_id: str = "",
                          "Bitte gleich nochmal versuchen.") from exc
 
 
+# Fällt das eingestellte Modell aus (zum Beispiel weil das Konto es nicht hat), nimm dieses.
+FALLBACK_MODEL = "eleven_flash_v2_5"
+_BROKEN_MODELS: set[str] = set()
+
+
 async def _speak(settings: Settings, text: str, voice: str) -> bytes:
+    model = settings.elevenlabs_model or FALLBACK_MODEL
+    if model in _BROKEN_MODELS:
+        model = FALLBACK_MODEL
+    try:
+        return await _speak_with(settings, text, voice, model)
+    except VoiceError as exc:
+        # Ein Modellproblem (400/422, nicht Stimme/Schlüssel/Guthaben): mit dem sicheren Modell
+        if exc.art != "modell" or model == FALLBACK_MODEL:
+            raise
+        logger.warning(f"ElevenLabs-Modell {model} geht nicht, nehme {FALLBACK_MODEL}: {exc}")
+        _BROKEN_MODELS.add(model)
+        return await _speak_with(settings, text, voice, FALLBACK_MODEL)
+
+
+async def _speak_with(settings: Settings, text: str, voice: str, model: str) -> bytes:
     async with httpx.AsyncClient(timeout=30) as client:
         for attempt in range(3):
             response = await client.post(
                 f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
                 params={"output_format": "mp3_44100_128"},
                 headers={"xi-api-key": settings.elevenlabs_api_key},
-                json={"text": text[:2000], "model_id": settings.elevenlabs_model,
-                      "language_code": "de"},
+                json={"text": text[:2000], "model_id": model, "language_code": "de"},
             )
             # Kleine ElevenLabs-Pakete erlauben nur wenige Anfragen gleichzeitig: kurz warten.
             if response.status_code != 429 or attempt == 2:
@@ -494,6 +515,7 @@ async def check(settings: Settings, client: Any = None) -> dict:
 
     started = time.monotonic()
     _BROKEN_VOICES.clear()  # beim Test die eigene Stimme immer frisch probieren
+    _BROKEN_MODELS.clear()
     info: dict = {}
     own = settings.elevenlabs_voice_id
     try:
@@ -514,6 +536,13 @@ async def check(settings: Settings, client: Any = None) -> dict:
         result["stimme"] = {"ok": False, "text": f"{exc} {fix}".strip()}
     except ZentraleError as exc:
         result["stimme"] = {"ok": False, "text": str(exc)}
+    if result["stimme"]["ok"]:
+        model = settings.elevenlabs_model or FALLBACK_MODEL
+        if model in _BROKEN_MODELS:
+            result["stimme"]["text"] += (f" Das Modell {model} geht mit deinem Konto nicht, "
+                                         f"ich nutze {FALLBACK_MODEL}.")
+        else:
+            result["stimme"]["text"] += f" Modell: {model}."
     if settings.elevenlabs_api_key:
         sub = await _subscription(settings)
         if sub:

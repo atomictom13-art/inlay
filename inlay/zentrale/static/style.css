@@ -542,3 +542,6 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .conn-row.warn { border-color: rgba(251, 191, 36, .45); background: rgba(251, 191, 36, .07); }
 .conn-row.warn small { color: #fde68a; }
 .dot.warn { background: var(--warn); }
+.voice-pick .row { padding: 4px 6px; border-radius: 10px; }
+.voice-pick .row.chosen { background: rgba(139, 123, 255, .14); outline: 1px solid rgba(139, 123, 255, .45); }
+.voice-pick .small { font-size: 12px; }

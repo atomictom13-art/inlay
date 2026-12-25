@@ -606,6 +606,119 @@ async def save_designed_voice(settings: Settings, generated_id: str, name: str,
     return voice_id
 
 
+# ------------------------------------------------------------ Stimme wählen
+# Gute, lockere deutsche Stimmen aus der ElevenLabs-Bibliothek plus die eigenen Stimmen.
+_WORDS = {"female": "Frau", "male": "Mann", "neutral": "neutral", "young": "jung",
+          "middle_aged": "mittleres Alter", "middle aged": "mittleres Alter", "old": "älter",
+          "casual": "locker", "relaxed": "entspannt", "friendly": "freundlich", "warm": "warm",
+          "calm": "ruhig", "confident": "selbstbewusst", "upbeat": "gut gelaunt",
+          "natural": "natürlich", "pleasant": "angenehm", "soft": "sanft", "deep": "tief",
+          "cheerful": "fröhlich", "energetic": "energisch", "professional": "professionell",
+          "conversational": "Gespräch", "social_media": "Social Media",
+          "narrative_story": "Erzähler", "informative_educational": "Erklärer",
+          "entertainment_tv": "Unterhaltung", "advertisement": "Werbung",
+          "characters_animation": "Figur", "standard": "Hochdeutsch"}
+# Erzähler, Werbung und Figuren klingen nach Studio: die lassen wir weg.
+_SKIP_USE = {"narrative_story", "advertisement", "characters_animation", "entertainment_tv",
+             "informative_educational"}
+_LIKE = {"casual", "relaxed", "friendly", "warm", "natural", "pleasant", "calm", "upbeat",
+         "cheerful", "conversational"}
+_CATALOG: dict = {"at": 0.0, "data": None}
+CATALOG_FOR = 3600.0
+
+
+def _de(word: str) -> str:
+    return _WORDS.get((word or "").lower(), word or "")
+
+
+def _pick(voices: list[dict], count: int) -> list[dict]:
+    good = []
+    for v in voices:
+        if v.get("category") == "famous" or v.get("use_case") in _SKIP_USE:
+            continue
+        if not v.get("preview_url") or not v.get("voice_id") or not v.get("public_owner_id"):
+            continue
+        score = (2 if (v.get("descriptive") or "").lower() in _LIKE else 0) + (
+            1 if v.get("use_case") == "conversational" else 0)
+        good.append((score, v))
+    good.sort(key=lambda item: -item[0])  # sortiert schon nach Beliebtheit, das bleibt
+    picked = []
+    for _, v in good[:count]:
+        bits = [_de(v.get("gender", "")), _de(v.get("age", "")), _de(v.get("descriptive", ""))]
+        picked.append({
+            "id": str(v["voice_id"]), "owner": str(v["public_owner_id"]),
+            "name": str(v.get("name") or "Stimme").split(" - ")[0].strip()[:30],
+            "info": ", ".join(b for b in bits if b),
+            "preview": str(v["preview_url"]), "gratis": bool(v.get("free_users_allowed", True)),
+            "geschlecht": v.get("gender") or "",
+        })
+    return picked
+
+
+async def voice_catalog(settings: Settings) -> dict:
+    """Ein paar gute deutsche Stimmen (Frauen und Männer) und die eigenen Stimmen."""
+    if not settings.elevenlabs_api_key:
+        raise VoiceError("ELEVENLABS_API_KEY fehlt auf dem Server.", "schluessel")
+    headers = {"xi-api-key": settings.elevenlabs_api_key}
+    now = time.monotonic()
+    library = _CATALOG["data"] if _CATALOG["data"] and now - _CATALOG["at"] < CATALOG_FOR else None
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            if library is None:
+                library = []
+                for gender in ("female", "male"):
+                    response = await client.get(
+                        "https://api.elevenlabs.io/v1/shared-voices", headers=headers,
+                        params={"language": "de", "gender": gender, "page_size": 60,
+                                "sort": "usage_character_count_1y"})
+                    if response.status_code >= 400:
+                        raise _eleven_error(response, "Voices")
+                    library += _pick(response.json().get("voices") or [], 6)
+                _CATALOG.update(at=now, data=library)
+            own = []
+            response = await client.get("https://api.elevenlabs.io/v2/voices", headers=headers,
+                                        params={"page_size": 50})
+            if response.status_code < 400:
+                for v in response.json().get("voices") or []:
+                    if v.get("category") in ("generated", "cloned", "professional"):
+                        own.append({"id": str(v.get("voice_id") or ""),
+                                    "name": str(v.get("name") or "Stimme")[:30],
+                                    "preview": str(v.get("preview_url") or ""),
+                                    "info": "deine Stimme"})
+    except httpx.HTTPError as exc:
+        raise VoiceError("ElevenLabs ist gerade nicht erreichbar. Bitte gleich nochmal.") from exc
+    match = re.match(r"Abo: (\w+)", await _subscription(settings))
+    tier = match.group(1).lower() if match else ""
+    return {"stimmen": library, "eigene": [v for v in own if v["id"]], "abo": tier,
+            "gratis": tier in ("", "free")}
+
+
+async def add_library_voice(settings: Settings, owner: str, voice_id: str, name: str) -> str:
+    """Holt eine Stimme aus der Bibliothek ins eigene Konto. Gibt ihre Voice-ID zurück."""
+    if not (re.fullmatch(r"[A-Za-z0-9]{6,80}", owner or "")
+            and re.fullmatch(r"[A-Za-z0-9]{6,40}", voice_id or "")):
+        raise ZentraleError("Diese Stimme gibt es nicht. Bitte die Liste neu laden.")
+    name = re.sub(r"[^\w .-]", "", name or "")[:40].strip() or "INLAY Stimme"
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(
+                f"https://api.elevenlabs.io/v1/voices/add/{owner}/{voice_id}",
+                headers={"xi-api-key": settings.elevenlabs_api_key},
+                json={"new_name": name})
+    except httpx.HTTPError as exc:
+        raise VoiceError("ElevenLabs ist gerade nicht erreichbar. Bitte gleich nochmal.") from exc
+    low = response.text.lower()
+    if response.status_code >= 400 and "already" in low:
+        return voice_id  # schon im Konto
+    if response.status_code >= 400:
+        if "quota" not in low and ("voice_limit" in low or ("limit" in low and "voice" in low)):
+            raise VoiceError("In deinem ElevenLabs-Konto ist kein Platz mehr für eine neue "
+                             "Stimme (Gratis: 3). Lösch auf elevenlabs.io unter „Voices“ → "
+                             "„My Voices“ eine alte Stimme und versuch es nochmal.", "guthaben")
+        raise _eleven_error(response, "Voices")
+    return str(response.json().get("voice_id") or voice_id)
+
+
 async def _subscription(settings: Settings) -> str:
     """Abo und Restguthaben, wenn der Schlüssel das lesen darf. Sonst leer."""
     try:

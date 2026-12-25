@@ -1174,6 +1174,59 @@ APPS.live = {
       voiceInfo.textContent = Voice.ersatz ? "Diese Voice-ID geht mit deinem Konto nicht (oft: Stimme nur mit bezahltem Paket). Du hörst die Standardstimme Sarah." : (id ? "So klingt sie. Gefällt sie dir, trag die ID bei Render als ELEVENLABS_VOICE_ID ein, damit sie auch am Telefon gilt." : "Das ist die Stimme aus Render.");
       Voice.stop(); Voice.playBlob(blob, Voice.token);
     });
+    // Stimme wählen: gute, lockere deutsche Stimmen anhören und mit einem Tipp nehmen.
+    const pickInfo = el("small", { class: "muted" }, "Lade deutsche Stimmen …");
+    const pickList = el("div", { class: "stack voice-pick", style: "gap:4px" });
+    const pickBox = el("div", { class: "stack", style: "gap:6px" }, pickList, pickInfo);
+    let pickAudio = null;
+    const playPreview = (url) => {
+      Voice.stop(); if (pickAudio) pickAudio.pause();
+      pickAudio = Voice.player || (Voice.player = new Audio()); pickAudio.playsInline = true; pickAudio.src = url; pickAudio.play().catch(() => {});
+    };
+    const takeVoice = async (v, btn) => {
+      btn.disabled = true; pickInfo.textContent = `Nehme ${v.name} …`;
+      try {
+        const r = await api("/stimmen/nehmen", { method: "POST", body: { stimme: v.id, owner: v.owner || "", name: v.name, id: L.tenantId } });
+        localStorage.setItem("inlay-stimme", r.voice_id); voiceInput.value = r.voice_id; Voice.cache.clear(); Voice.ersatz = false; Voice.lastError = "";
+        // Gleich einmal sprechen lassen: so merken wir, ob das Konto die Stimme wirklich darf.
+        const blob = await Voice.load(`Ja, hallo! Hier ist ${v.name}. Was darf's denn sein?`, L.tenantId);
+        if (!blob) throw new ApiError(Voice.lastError || "Die Stimme spricht nicht");
+        if (Voice.ersatz) {
+          pickInfo.textContent = `${v.name} geht mit deinem ElevenLabs-Gratis-Paket nicht, du hörst gerade die Standardstimme. Mit dem Paket Starter (etwa 6 $ im Monat) gehen alle Stimmen hier. Oder nimm eine von „Deine Stimmen“ oder bau dir unten eine eigene, das geht auch gratis.`;
+        } else {
+          pickInfo.textContent = `Fertig: ${v.name} spricht jetzt im Live-Test. Damit sie auch am Telefon gilt: auf render.com → „Environment“ → ELEVENLABS_VOICE_ID = ${r.voice_id} → „Save Changes“.`;
+          pickList.querySelectorAll(".chosen").forEach((x) => x.classList.remove("chosen"));
+          btn.closest(".row").classList.add("chosen");
+        }
+        Voice.stop(); Voice.playBlob(blob, Voice.token);
+      } catch (e) { pickInfo.textContent = `Geht nicht: ${e.message}`; }
+      btn.disabled = false;
+    };
+    const voiceRow = (v) => {
+      const play = el("button", { class: "btn small ghost", type: "button", title: "Anhören", "aria-label": `${v.name} anhören` }, "▶");
+      const take = el("button", { class: "btn small", type: "button" }, "Nehmen");
+      play.addEventListener("click", () => playPreview(v.preview));
+      take.addEventListener("click", () => takeVoice(v, take));
+      const tag = v.gratis === false ? el("span", { class: "badge plan", title: "Braucht ein bezahltes ElevenLabs-Paket" }, "Starter") : null;
+      return el("div", { class: "row", style: "gap:6px;align-items:center" }, v.preview ? play : null,
+        el("div", { style: "flex:1;min-width:0" }, el("b", {}, v.name, " "), tag, el("div", { class: "muted small" }, v.info || "")), take);
+    };
+    const loadPicks = async () => {
+      try {
+        const d = await api("/stimmen/auswahl");
+        const women = d.stimmen.filter((v) => v.geschlecht === "female"), men = d.stimmen.filter((v) => v.geschlecht !== "female");
+        pickList.replaceChildren(
+          ...(d.eigene.length ? [el("div", { class: "muted small" }, "Deine Stimmen"), ...d.eigene.map(voiceRow)] : []),
+          ...(women.length ? [el("div", { class: "muted small" }, "Frauen"), ...women.map(voiceRow)] : []),
+          ...(men.length ? [el("div", { class: "muted small" }, "Männer"), ...men.map(voiceRow)] : []));
+        pickInfo.textContent = d.gratis
+          ? "▶ zum Anhören, „Nehmen“ zum Übernehmen. Im Gratis-Paket gehen manche Stimmen nicht, das siehst du gleich beim Nehmen. Mit Starter (etwa 6 $ im Monat) gehen alle."
+          : "▶ zum Anhören, „Nehmen“ zum Übernehmen.";
+        if (!d.stimmen.length && !d.eigene.length) pickInfo.textContent = "ElevenLabs hat keine Stimmen geliefert. Baue dir unten eine eigene.";
+      } catch (e) { pickInfo.textContent = `Stimmen laden geht nicht: ${e.message}`; }
+    };
+    if (state.me && state.me.stimme_bereit) loadPicks(); else pickInfo.textContent = "Erst ELEVENLABS_API_KEY bei Render eintragen.";
+
     // Eigene Stimme bauen: ElevenLabs erzeugt drei neue deutsche Stimmen, du nimmst eine.
     const presets = [["giulia", "Giulia, freundlich, Anfang 30"], ["marco", "Marco, locker, Mitte 40"], ["lena", "Lena, ruhig, Empfang"], ["jonas", "Jonas, jung, gut gelaunt"], ["eigene", "Eigene Beschreibung …"]];
     const presetSel = el("select", {}, ...presets.map(([v, t]) => el("option", { value: v }, t)));
@@ -1228,6 +1281,7 @@ APPS.live = {
         el("small", {}, "Name, Branche, Zeiten, Preise und was der Agent tun soll. Claude baut daraus den Agenten.")),
       draftBtn, draftInfo,
       el("div", { class: "h", style: "margin-top:10px" }, "Verbindung"), checkBox, checkBtn,
+      el("div", { class: "h", style: "margin-top:10px" }, "Stimme wählen"), pickBox,
       el("div", { class: "h", style: "margin-top:10px" }, "Eigene Stimme bauen"), buildBox,
       el("div", { class: "h", style: "margin-top:10px" }, "Andere Stimme ausprobieren"), voiceBox);
 

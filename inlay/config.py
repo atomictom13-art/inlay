@@ -45,7 +45,7 @@ class Settings:
     elevenlabs_api_key: str = field(default_factory=lambda: _env("ELEVENLABS_API_KEY"))
     elevenlabs_voice_id: str = field(default_factory=lambda: _env("ELEVENLABS_VOICE_ID"))
     elevenlabs_model: str = field(
-        default_factory=lambda: _env("ELEVENLABS_MODEL", "eleven_flash_v2_5")
+        default_factory=lambda: _env("ELEVENLABS_MODEL", "eleven_v4_turbo")
     )
 
     google_service_account_file: str = field(

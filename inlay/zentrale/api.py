@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import re
 import time
 from pathlib import Path
 from typing import Annotated
@@ -236,9 +237,14 @@ def create_router(zentrale: Zentrale, assistant: Assistant, admin_token: str) ->
     @router.post("/api/stimme", dependencies=deps)
     async def voice(data: Annotated[dict, Body()]):
         tenant = zentrale.registry.by_id(str(data.get("id", "")))
+        # Zum Ausprobieren kann der Live-Test eine andere Voice-ID mitschicken.
+        trial = str(data.get("stimme") or "").strip()
+        if trial and not re.fullmatch(r"[A-Za-z0-9]{8,40}", trial):
+            raise HTTPException(status_code=400, detail="Die Voice-ID sieht nicht richtig aus "
+                                "(nur Buchstaben und Zahlen, etwa 20 Zeichen).")
         info: dict = {}
         audio = await aguard(livetest.speak(settings, str(data.get("text", "")),
-                                            tenant.voice_id if tenant else "", info))
+                                            trial or (tenant.voice_id if tenant else ""), info))
         headers = {}
         if info.get("ersatz"):
             # Header dürfen nur ASCII: der Browser zeigt dann einen festen deutschen Hinweis.

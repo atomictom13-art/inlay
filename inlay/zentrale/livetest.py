@@ -331,7 +331,26 @@ def tenant_from_draft(data: dict) -> Tenant:
         raise ZentraleError(str(exc)) from exc
 
 
-def _eleven_error(response: httpx.Response, what: str) -> ZentraleError:
+class VoiceError(ZentraleError):
+    """Fehler von ElevenLabs. ``art`` sagt, was zu tun ist:
+    stimme (Voice-ID falsch oder nur mit Bezahlpaket), guthaben, schluessel, recht,
+    ausgelastet, sonst."""
+
+    def __init__(self, text: str, art: str = "sonst"):
+        super().__init__(text)
+        self.art = art
+
+
+# Standardstimme von ElevenLabs („Sarah“), gibt es in jedem Konto, auch im Gratis-Paket.
+# Spricht mit eleven_flash_v2_5 auch Deutsch. Wird genommen, wenn die eigene Stimme nicht geht.
+DEFAULT_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"
+DEFAULT_VOICE_NAME = "Sarah (Standardstimme)"
+# Merkt sich eine kaputte Voice-ID, damit nicht jeder Satz erst scheitert.
+_BROKEN_VOICES: dict[str, tuple[float, str]] = {}
+BROKEN_FOR = 600.0
+
+
+def _eleven_error(response: httpx.Response, what: str) -> VoiceError:
     """Fehler von ElevenLabs in einen Satz übersetzen, mit dem man etwas anfangen kann."""
     try:
         detail = response.json().get("detail") or {}
@@ -341,42 +360,58 @@ def _eleven_error(response: httpx.Response, what: str) -> ZentraleError:
         detail = {"message": detail}
     status = str(detail.get("status") or "")
     message = str(detail.get("message") or "")[:200]
+    low = (status + " " + message).lower()
     code = response.status_code
-    if "quota" in status:
-        text = "Das ElevenLabs-Guthaben ist aufgebraucht."
-    elif code == 401 and "permission" in (status + message).lower():
-        text = (f"Dem ElevenLabs-Schlüssel fehlt die Berechtigung für {what}. In ElevenLabs "
-                "unter API Keys den Schlüssel bearbeiten und das Recht freigeben.")
+    if "quota" in low or "credits" in low or "character limit" in low:
+        art, text = "guthaben", ("Dein ElevenLabs-Guthaben ist aufgebraucht oder dein Abo ist "
+                                 "abgelaufen.")
+    elif code == 401 and "permission" in low:
+        art, text = "recht", (f"Dem ElevenLabs-Schlüssel fehlt das Recht „{what}“.")
     elif code == 401:
-        text = "Der ElevenLabs-Schlüssel ist ungültig. Bitte ELEVENLABS_API_KEY auf Render prüfen."
-    elif code == 404 or "voice_not_found" in status:
-        text = "Die Stimme (ELEVENLABS_VOICE_ID) gibt es nicht. Bitte die Voice-ID prüfen."
-    elif "quota" in status or "credits" in message.lower():
-        text = "Das ElevenLabs-Guthaben ist aufgebraucht."
-    elif code == 402 or "paid" in status or "library" in message.lower():
-        text = ("Diese Stimme geht per API nur mit bezahltem ElevenLabs-Paket (Stimmen aus der "
-                "Voice Library). Nimm eine Standardstimme oder ein bezahltes Paket.")
+        art, text = "schluessel", "Der ElevenLabs-Schlüssel ist ungültig oder gelöscht."
+    elif code == 404 or "voice_not_found" in low or "voice" in low and code == 400:
+        art, text = "stimme", "Diese Voice-ID gibt es in deinem ElevenLabs-Konto nicht."
+    elif code == 402 or "paid" in low or "library" in low or "subscription" in low:
+        art, text = "stimme", ("Diese Stimme geht nur mit bezahltem ElevenLabs-Abo "
+                               "(Stimme aus der Voice Library).")
     elif code == 429:
-        text = "ElevenLabs ist gerade ausgelastet (zu viele Anfragen gleichzeitig)."
+        art, text = "ausgelastet", "ElevenLabs ist gerade ausgelastet."
     else:
-        text = f"ElevenLabs antwortet {code}"
-    if message and message not in text:
-        text += f" ({message})"
+        art, text = "sonst", f"ElevenLabs antwortet mit Fehler {code}."
+    if message and message.lower() not in text.lower():
+        text += f" (ElevenLabs: {message})"
     logger.warning(f"ElevenLabs {what}: {code} {status} {message}")
-    return ZentraleError(text)
+    return VoiceError(text, art)
 
 
-async def speak(settings: Settings, text: str, voice_id: str = "") -> bytes:
-    """Text als MP3 mit der ElevenLabs-Stimme des Betriebs (wie am Telefon)."""
-    voice = voice_id or settings.elevenlabs_voice_id
-    if not settings.elevenlabs_api_key or not voice:
-        raise ZentraleError("ELEVENLABS_API_KEY oder ELEVENLABS_VOICE_ID fehlt")
+async def speak(settings: Settings, text: str, voice_id: str = "",
+                info: dict | None = None) -> bytes:
+    """Text als MP3 mit der ElevenLabs-Stimme des Betriebs (wie am Telefon).
+
+    Geht die eigene Stimme nicht (falsche Voice-ID, Stimme nur mit Abo), spricht die
+    Standardstimme. ``info["ersatz"]`` sagt dann, warum.
+    """
+    if not settings.elevenlabs_api_key:
+        raise VoiceError("ELEVENLABS_API_KEY fehlt auf dem Server.", "schluessel")
+    voice = voice_id or settings.elevenlabs_voice_id or DEFAULT_VOICE_ID
+    info = info if info is not None else {}
+    broken = _BROKEN_VOICES.get(voice)
+    if broken and time.monotonic() - broken[0] < BROKEN_FOR:
+        info["ersatz"] = broken[1]
+        voice = DEFAULT_VOICE_ID
     try:
-        return await _speak(settings, text, voice)
+        try:
+            return await _speak(settings, text, voice)
+        except VoiceError as exc:
+            if exc.art != "stimme" or voice == DEFAULT_VOICE_ID:
+                raise
+            _BROKEN_VOICES[voice] = (time.monotonic(), str(exc))
+            info["ersatz"] = str(exc)
+            return await _speak(settings, text, DEFAULT_VOICE_ID)
     except httpx.HTTPError as exc:
         logger.warning(f"ElevenLabs nicht erreichbar: {exc!r}")
-        raise ZentraleError(f"ElevenLabs ist nicht erreichbar ({exc.__class__.__name__}). "
-                            "Bitte gleich nochmal versuchen.") from exc
+        raise VoiceError(f"ElevenLabs ist nicht erreichbar ({exc.__class__.__name__}). "
+                         "Bitte gleich nochmal versuchen.") from exc
 
 
 async def _speak(settings: Settings, text: str, voice: str) -> bytes:
@@ -398,6 +433,45 @@ async def _speak(settings: Settings, text: str, voice: str) -> bytes:
     return response.content
 
 
+async def _subscription(settings: Settings) -> str:
+    """Abo und Restguthaben, wenn der Schlüssel das lesen darf. Sonst leer."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get("https://api.elevenlabs.io/v1/user/subscription",
+                                        headers={"xi-api-key": settings.elevenlabs_api_key})
+        if response.status_code >= 400:
+            return ""
+        data = response.json()
+        used, limit = int(data.get("character_count") or 0), int(data.get("character_limit") or 0)
+        tier = str(data.get("tier") or "?")
+        status = str(data.get("status") or "")
+        text = f"Abo: {tier}"
+        if status and status not in ("active", "free"):
+            text += f" ({status})"
+        if limit:
+            text += f", noch {max(0, limit - used):,} von {limit:,} Zeichen frei".replace(",", ".")
+        return text
+    except (httpx.HTTPError, ValueError, TypeError):
+        return ""
+
+
+HOW_TO_FIX = {
+    "stimme": ("So reparierst du es: elevenlabs.io → links „Voices“ → deine Stimme → „…“ → "
+               "„Copy voice ID“. Dann auf render.com → dein Dienst → „Environment“ → "
+               "ELEVENLABS_VOICE_ID ersetzen → „Save Changes“. Bis dahin spricht die "
+               "Standardstimme."),
+    "guthaben": ("So reparierst du es: elevenlabs.io → unten links dein Name → "
+                 "„Subscription“. Dort Abo verlängern oder ins Gratis-Paket wechseln "
+                 "(10.000 Zeichen im Monat). Bis dahin spricht die Browser-Stimme."),
+    "schluessel": ("So reparierst du es: elevenlabs.io → links „Developers“ → „API Keys“ → "
+                   "„Create Key“ (Rechte: Text to Speech und Speech to Text). Den Schlüssel "
+                   "auf render.com → dein Dienst → „Environment“ bei ELEVENLABS_API_KEY "
+                   "einfügen → „Save Changes“."),
+    "recht": ("So reparierst du es: elevenlabs.io → „Developers“ → „API Keys“ → beim Schlüssel "
+              "auf den Stift → „Text to Speech“ und „Speech to Text“ auf „Access“ stellen."),
+}
+
+
 async def check(settings: Settings, client: Any = None) -> dict:
     """Prüft Claude und die Stimme mit je einer winzigen Anfrage. Für „Verbindung testen“."""
     result: dict[str, dict] = {}
@@ -417,13 +491,33 @@ async def check(settings: Settings, client: Any = None) -> dict:
         result["claude"] = {"ok": False, "text": str(exc)}
     except Exception as exc:  # noqa: BLE001 - jede Fehlermeldung soll sichtbar werden
         result["claude"] = {"ok": False, "text": _claude_error(exc, settings)}
+
     started = time.monotonic()
+    _BROKEN_VOICES.clear()  # beim Test die eigene Stimme immer frisch probieren
+    info: dict = {}
+    own = settings.elevenlabs_voice_id
     try:
-        audio = await speak(settings, "Test.")
-        result["stimme"] = {"ok": bool(audio), "text": "ElevenLabs-Stimme funktioniert "
-                            f"({round((time.monotonic() - started) * 1000)} ms)"}
+        await speak(settings, "Test.", info=info)
+        ms = round((time.monotonic() - started) * 1000)
+        if info.get("ersatz"):
+            text = (f"{info['ersatz']} Ich nutze deshalb {DEFAULT_VOICE_NAME}. "
+                    f"{HOW_TO_FIX['stimme']}")
+            result["stimme"] = {"ok": True, "warn": True, "text": text}
+        elif not own:
+            result["stimme"] = {"ok": True, "warn": True, "text": (
+                f"Keine ELEVENLABS_VOICE_ID gesetzt, es spricht {DEFAULT_VOICE_NAME} ({ms} ms).")}
+        else:
+            result["stimme"] = {"ok": True, "text": f"Deine ElevenLabs-Stimme funktioniert "
+                                f"({ms} ms, Voice-ID …{own[-4:]})."}
+    except VoiceError as exc:
+        fix = HOW_TO_FIX.get(exc.art, "")
+        result["stimme"] = {"ok": False, "text": f"{exc} {fix}".strip()}
     except ZentraleError as exc:
         result["stimme"] = {"ok": False, "text": str(exc)}
+    if settings.elevenlabs_api_key:
+        sub = await _subscription(settings)
+        if sub:
+            result["stimme"]["text"] += f" {sub}."
     result["hoeren"] = {"ok": bool(settings.elevenlabs_api_key),
                         "text": "Spracherkennung für Handys bereit" if settings.elevenlabs_api_key
                         else "ELEVENLABS_API_KEY fehlt: am Handy geht nur Tippen"}

@@ -98,8 +98,7 @@ def create_router(zentrale: Zentrale, assistant: Assistant, admin_token: str) ->
     async def me():
         return {"ok": True, "modell": model_label(), "fenster": WINDOWS,
                 "claude_bereit": bool(assistant.api_key),
-                "stimme_bereit": bool(zentrale.settings.elevenlabs_api_key
-                                      and zentrale.settings.elevenlabs_voice_id),
+                "stimme_bereit": bool(zentrale.settings.elevenlabs_api_key),
                 "hoeren_bereit": bool(zentrale.settings.elevenlabs_api_key),
                 **zentrale.options()}
 
@@ -237,9 +236,14 @@ def create_router(zentrale: Zentrale, assistant: Assistant, admin_token: str) ->
     @router.post("/api/stimme", dependencies=deps)
     async def voice(data: Annotated[dict, Body()]):
         tenant = zentrale.registry.by_id(str(data.get("id", "")))
+        info: dict = {}
         audio = await aguard(livetest.speak(settings, str(data.get("text", "")),
-                                            tenant.voice_id if tenant else ""))
-        return Response(audio, media_type="audio/mpeg")
+                                            tenant.voice_id if tenant else "", info))
+        headers = {}
+        if info.get("ersatz"):
+            # Header dürfen nur ASCII: der Browser zeigt dann einen festen deutschen Hinweis.
+            headers["X-Inlay-Ersatzstimme"] = "1"
+        return Response(audio, media_type="audio/mpeg", headers=headers)
 
     @router.post("/api/hoeren", dependencies=deps)
     async def hear(request: Request):

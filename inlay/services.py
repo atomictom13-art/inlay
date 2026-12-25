@@ -68,6 +68,8 @@ def make_tts(settings: Settings, tenant: Tenant) -> ElevenLabsTTSService:
             voice=tenant.voice_id or settings.elevenlabs_voice_id,
             model=settings.elevenlabs_model,
             language=Language.DE,
+            stability=settings.elevenlabs_stability,
+            similarity_boost=settings.elevenlabs_similarity,
         ),
         # Zahlen, Uhrzeiten, Telefonnummern und Abkürzungen gut vorlesbar machen.
         text_transforms=[("*", speakable_transform)],

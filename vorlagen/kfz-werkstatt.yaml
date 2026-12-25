@@ -15,8 +15,8 @@ telefonnummern:
 
 # Wird sofort zu Beginn gesprochen. Muss sagen, dass eine KI spricht (EU AI Act).
 begruessung: >-
-  Guten Tag, hier ist der digitale Assistent der Autowerkstatt Beispiel.
-  Ich bin eine KI und helfe Ihnen gern weiter. Was kann ich für Sie tun?
+  Autowerkstatt Beispiel, guten Tag! Sie sprechen mit unserem KI-Assistenten.
+  Was kann ich für Sie tun?
 
 adresse: Musterstraße 12, 10115 Berlin
 

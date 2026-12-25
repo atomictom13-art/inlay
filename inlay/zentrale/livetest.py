@@ -10,10 +10,15 @@ Betrieb entwerfen, sofort testen und auf Wunsch als Kunden speichern.
 
 from __future__ import annotations
 
+import array
 import asyncio
+import io
 import json
+import random
 import re
+import sys
 import time
+import wave
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -266,7 +271,8 @@ Antworte NUR mit einem JSON-Objekt mit diesen Feldern:
 - name, branche, adresse (leer lassen, wenn unbekannt)
 - telefonnummern: ["+4930000000999"] (Platzhalter, die echte Nummer kommt später)
 - begruessung: freundlich, nennt den Namen und MUSS sagen, dass eine KI spricht,
-  z. B. "Guten Tag, Blumen Lotus, hier spricht der digitale Assistent, ich bin eine KI. ..."
+  kurz und locker wie ein echter Mitarbeiter, z. B. "Blumen Lotus, guten Tag! Sie sprechen
+  mit unserem KI-Assistenten. Was kann ich für Sie tun?"
 - ton: wie der Agent klingen soll
 - oeffnungszeiten: {"mo": "09:00-18:00", ..., "so": "geschlossen"} für alle 7 Tage
 - leistungen: Liste
@@ -387,11 +393,14 @@ def _eleven_error(response: httpx.Response, what: str) -> VoiceError:
 
 
 async def speak(settings: Settings, text: str, voice_id: str = "",
-                info: dict | None = None) -> bytes:
+                info: dict | None = None, telefon: bool = False) -> bytes:
     """Text als MP3 mit der ElevenLabs-Stimme des Betriebs (wie am Telefon).
 
     Geht die eigene Stimme nicht (falsche Voice-ID, Stimme nur mit Abo), spricht die
     Standardstimme. ``info["ersatz"]`` sagt dann, warum.
+
+    ``telefon=True`` liefert stattdessen WAV, das klingt wie am echten Telefon: 8 kHz wie
+    eine Telefonleitung, dazu ein ganz leises Raumrauschen statt Tonstudio-Stille.
     """
     if not settings.elevenlabs_api_key:
         raise VoiceError("ELEVENLABS_API_KEY fehlt auf dem Server.", "schluessel")
@@ -403,13 +412,13 @@ async def speak(settings: Settings, text: str, voice_id: str = "",
         voice = DEFAULT_VOICE_ID
     try:
         try:
-            return await _speak(settings, text, voice)
+            return await _speak(settings, text, voice, telefon)
         except VoiceError as exc:
             if exc.art != "stimme" or voice == DEFAULT_VOICE_ID:
                 raise
             _BROKEN_VOICES[voice] = (time.monotonic(), str(exc))
             info["ersatz"] = str(exc)
-            return await _speak(settings, text, DEFAULT_VOICE_ID)
+            return await _speak(settings, text, DEFAULT_VOICE_ID, telefon)
     except httpx.HTTPError as exc:
         logger.warning(f"ElevenLabs nicht erreichbar: {exc!r}")
         raise VoiceError(f"ElevenLabs ist nicht erreichbar ({exc.__class__.__name__}). "
@@ -421,37 +430,180 @@ FALLBACK_MODEL = "eleven_flash_v2_5"
 _BROKEN_MODELS: set[str] = set()
 
 
-async def _speak(settings: Settings, text: str, voice: str) -> bytes:
+async def _speak(settings: Settings, text: str, voice: str, telefon: bool = False) -> bytes:
     model = settings.elevenlabs_model or FALLBACK_MODEL
     if model in _BROKEN_MODELS:
         model = FALLBACK_MODEL
     try:
-        return await _speak_with(settings, text, voice, model)
+        return await _speak_with(settings, text, voice, model, telefon)
     except VoiceError as exc:
         # Ein Modellproblem (400/422, nicht Stimme/Schlüssel/Guthaben): mit dem sicheren Modell
         if exc.art != "modell" or model == FALLBACK_MODEL:
             raise
         logger.warning(f"ElevenLabs-Modell {model} geht nicht, nehme {FALLBACK_MODEL}: {exc}")
         _BROKEN_MODELS.add(model)
-        return await _speak_with(settings, text, voice, FALLBACK_MODEL)
+        return await _speak_with(settings, text, voice, FALLBACK_MODEL, telefon)
 
 
-async def _speak_with(settings: Settings, text: str, voice: str, model: str) -> bytes:
+PHONE_RATE = 8000  # Abtastrate einer normalen Telefonleitung
+
+
+async def _speak_with(settings: Settings, text: str, voice: str, model: str,
+                      telefon: bool = False) -> bytes:
+    fmt = f"pcm_{PHONE_RATE}" if telefon else "mp3_44100_128"
     async with httpx.AsyncClient(timeout=30) as client:
         for attempt in range(3):
             response = await client.post(
                 f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
-                params={"output_format": "mp3_44100_128"},
+                params={"output_format": fmt},
                 headers={"xi-api-key": settings.elevenlabs_api_key},
-                json={"text": text[:2000], "model_id": model, "language_code": "de"},
+                json={"text": text[:2000], "model_id": model, "language_code": "de",
+                      "voice_settings": {"stability": settings.elevenlabs_stability,
+                                         "similarity_boost": settings.elevenlabs_similarity}},
             )
             # Kleine ElevenLabs-Pakete erlauben nur wenige Anfragen gleichzeitig: kurz warten.
             if response.status_code != 429 or attempt == 2:
                 break
             await asyncio.sleep(0.4 * (attempt + 1))
+    if telefon and response.status_code in (400, 403, 422) and "format" in response.text.lower():
+        # Das Konto darf dieses Format nicht: dann eben ohne Telefonklang.
+        return await _speak_with(settings, text, voice, model, False)
     if response.status_code >= 400:
         raise _eleven_error(response, "Text to Speech")
-    return response.content
+    return phone_sound(response.content) if telefon else response.content
+
+
+def phone_sound(pcm: bytes, rate: int = PHONE_RATE, seed: int | None = None) -> bytes:
+    """Macht aus roher Stimme (16 Bit, mono) ein WAV, das nach Telefon klingt statt Studio.
+
+    Die Telefonleitung (8 kHz) nimmt schon die Höhen weg. Dazu kommen ein ganz leiser
+    Raumhall und ein leises, dunkles Grundrauschen, wie in einem echten Laden.
+    """
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) // 2 * 2])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    rng = random.Random(seed)
+    echo = int(rate * 0.018)  # kurze Reflexion, wie ein kleiner Raum
+    pad = int(rate * 0.12)  # etwas Rauschen davor und danach, wie eine offene Leitung
+    out = array.array("h", bytes(2 * (len(samples) + 2 * pad)))
+    noise = 0.0
+    for i in range(len(out)):
+        j = i - pad
+        dry = samples[j] if 0 <= j < len(samples) else 0
+        wet = samples[j - echo] if 0 <= j - echo < len(samples) else 0
+        noise = noise * 0.97 + rng.uniform(-1, 1) * 14  # dunkles, leises Rauschen
+        value = dry * 0.92 + wet * 0.1 + noise
+        out[i] = max(-32768, min(32767, int(value)))
+    if sys.byteorder != "little":
+        out.byteswap()
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(out.tobytes())
+    return buffer.getvalue()
+
+
+# ------------------------------------------------------------ Eigene Stimme bauen
+# ElevenLabs Voice Design: aus einer Beschreibung entstehen drei neue Stimmen zur Auswahl.
+# Die Beschreibungen sind auf Englisch, weil Voice Design damit am besten klappt.
+_NATURAL = ("Native German speaker with a natural standard German accent, talking on the "
+            "phone, relaxed and casual like a real person at work, not a narrator or "
+            "announcer, natural pace, slightly informal, warm.")
+VOICE_PRESETS = {
+    "giulia": ("Giulia, freundlich, Anfang 30",
+               "A warm, cheerful woman in her early thirties who works the phone at a busy "
+               "local pizzeria, always smiling. " + _NATURAL),
+    "marco": ("Marco, locker, Mitte 40",
+              "A friendly, easygoing man in his mid forties, the owner of a small family "
+              "restaurant, slightly deep voice, confident and welcoming. " + _NATURAL),
+    "lena": ("Lena, ruhig, Empfang",
+             "A calm, kind woman in her late twenties working at the front desk of a small "
+             "local business, clear and patient, professional but never stiff. " + _NATURAL),
+    "jonas": ("Jonas, jung, gut gelaunt",
+              "An upbeat young man in his mid twenties who takes orders on the phone at a "
+              "takeaway shop, energetic, quick and friendly. " + _NATURAL),
+}
+DESIGN_TEXT = ("Ja, hallo, guten Tag! Ja, klar, das kriegen wir hin. Moment, ich schau kurz "
+               "nach. Okay, also morgen gegen halb drei wär noch was frei. Passt Ihnen das? "
+               "Super, dann trag ich Sie ein. Und wie war nochmal Ihr Name?")
+DESIGN_MODELS = ("eleven_ttv_v4", "eleven_multilingual_ttv_v2")
+
+
+async def design_voices(settings: Settings, preset: str = "giulia",
+                        description: str = "") -> list[dict]:
+    """Erzeugt drei neue Stimmen. Gibt je Stimme eine ID und eine Hörprobe zurück."""
+    if not settings.elevenlabs_api_key:
+        raise VoiceError("ELEVENLABS_API_KEY fehlt auf dem Server.", "schluessel")
+    description = " ".join(description.split())[:900]
+    if description:
+        if len(description) < 20:
+            raise ZentraleError("Bitte beschreib die Stimme etwas genauer (mindestens 20 Zeichen).")
+        description += " " + _NATURAL
+    else:
+        description = VOICE_PRESETS.get(preset, VOICE_PRESETS["giulia"])[1]
+    response = None
+    try:
+        async with httpx.AsyncClient(timeout=90) as client:
+            for model in DESIGN_MODELS:
+                response = await client.post(
+                    "https://api.elevenlabs.io/v1/text-to-voice/design",
+                    params={"output_format": "mp3_22050_32"},
+                    headers={"xi-api-key": settings.elevenlabs_api_key},
+                    json={"voice_description": description, "model_id": model,
+                          "text": DESIGN_TEXT},
+                )
+                # Neues Modell nicht freigeschaltet? Dann das bewährte.
+                low = response.text.lower()
+                if response.status_code not in (400, 403, 422) or "model" not in low:
+                    break
+    except httpx.HTTPError as exc:
+        raise VoiceError("ElevenLabs ist gerade nicht erreichbar. Bitte gleich nochmal.") from exc
+    if response.status_code >= 400:
+        raise _eleven_error(response, "Voice Design")
+    previews = response.json().get("previews") or []
+    result = []
+    for preview in previews[:3]:
+        if not preview.get("generated_voice_id"):
+            continue
+        kind = preview.get("media_type") or "audio/mpeg"
+        result.append({"id": str(preview["generated_voice_id"]),
+                       "audio": f"data:{kind};base64,{preview.get('audio_base_64') or ''}"})
+    return result
+
+
+async def save_designed_voice(settings: Settings, generated_id: str, name: str,
+                              description: str) -> str:
+    """Speichert eine entworfene Stimme im ElevenLabs-Konto. Gibt die neue Voice-ID zurück."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{6,80}", generated_id or ""):
+        raise ZentraleError("Diese Stimme gibt es nicht mehr. Bitte neu erzeugen.")
+    name = re.sub(r"[^\w .-]", "", name or "")[:40].strip() or "INLAY Stimme"
+    description = (description or "Stimme für INLAY, erstellt im Live-Test.").strip()
+    if len(description) < 20:
+        description = f"{description}: Stimme für INLAY, erstellt im Live-Test."
+    try:
+        async with httpx.AsyncClient(timeout=60) as client:
+            response = await client.post(
+                "https://api.elevenlabs.io/v1/text-to-voice",
+                headers={"xi-api-key": settings.elevenlabs_api_key},
+                json={"voice_name": name, "voice_description": description[:900],
+                      "generated_voice_id": generated_id},
+            )
+    except httpx.HTTPError as exc:
+        raise VoiceError("ElevenLabs ist gerade nicht erreichbar. Bitte gleich nochmal.") from exc
+    if response.status_code >= 400:
+        low = response.text.lower()
+        if "quota" not in low and ("voice_limit" in low or ("limit" in low and "voice" in low)):
+            raise VoiceError("In deinem ElevenLabs-Konto ist kein Platz mehr für eine neue "
+                             "Stimme (Gratis: 3). Lösch auf elevenlabs.io unter „Voices“ → "
+                             "„My Voices“ eine alte Stimme und versuch es nochmal.", "guthaben")
+        raise _eleven_error(response, "Voice Design")
+    voice_id = str(response.json().get("voice_id") or "")
+    if not voice_id:
+        raise VoiceError("ElevenLabs hat keine Voice-ID zurückgegeben. Bitte nochmal versuchen.")
+    return voice_id
 
 
 async def _subscription(settings: Settings) -> str:

@@ -16,6 +16,14 @@ def _int(name: str, default: int) -> int:
     return int(value) if value else default
 
 
+def _float(name: str, default: float) -> float:
+    value = _env(name).replace(",", ".")
+    try:
+        return min(1.0, max(0.0, float(value))) if value else default
+    except ValueError:
+        return default
+
+
 @dataclass(frozen=True)
 class Settings:
     """Alle Einstellungen des Servers. Werte kommen aus der Umgebung."""
@@ -47,6 +55,12 @@ class Settings:
     elevenlabs_model: str = field(
         default_factory=lambda: _env("ELEVENLABS_MODEL", "eleven_v4_turbo")
     )
+    # Niedrigere Stabilität = lebendiger, mehr Betonung (ElevenLabs empfiehlt 0,3 bis 0,5
+    # für Gespräche). Höher = gleichmäßiger, aber eher monoton.
+    elevenlabs_stability: float = field(
+        default_factory=lambda: _float("ELEVENLABS_STABILITY", 0.4))
+    elevenlabs_similarity: float = field(
+        default_factory=lambda: _float("ELEVENLABS_SIMILARITY", 0.75))
 
     google_service_account_file: str = field(
         default_factory=lambda: _env("GOOGLE_SERVICE_ACCOUNT_FILE")

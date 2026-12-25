@@ -17,6 +17,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
+from loguru import logger
 
 from .agent import WINDOWS, Assistant, model_label
 from .service import Zentrale, ZentraleError
@@ -243,13 +244,46 @@ def create_router(zentrale: Zentrale, assistant: Assistant, admin_token: str) ->
             raise HTTPException(status_code=400, detail="Die Voice-ID sieht nicht richtig aus "
                                 "(nur Buchstaben und Zahlen, etwa 20 Zeichen).")
         info: dict = {}
+        telefon = data.get("klang") == "telefon"
         audio = await aguard(livetest.speak(settings, str(data.get("text", "")),
-                                            trial or (tenant.voice_id if tenant else ""), info))
+                                            trial or (tenant.voice_id if tenant else ""), info,
+                                            telefon=telefon))
         headers = {}
         if info.get("ersatz"):
             # Header dürfen nur ASCII: der Browser zeigt dann einen festen deutschen Hinweis.
             headers["X-Inlay-Ersatzstimme"] = "1"
-        return Response(audio, media_type="audio/mpeg", headers=headers)
+        kind = "audio/wav" if audio[:4] == b"RIFF" else "audio/mpeg"
+        return Response(audio, media_type=kind, headers=headers)
+
+    @router.get("/api/stimme/vorlagen", dependencies=deps)
+    async def voice_presets():
+        return [{"id": key, "name": value[0]} for key, value in livetest.VOICE_PRESETS.items()]
+
+    @router.post("/api/stimme/entwerfen", dependencies=deps)
+    async def voice_design(data: Annotated[dict, Body()]):
+        previews = await aguard(livetest.design_voices(
+            settings, str(data.get("vorlage") or "giulia"), str(data.get("beschreibung") or "")))
+        return {"stimmen": previews}
+
+    @router.post("/api/stimme/speichern", dependencies=deps)
+    async def voice_save(data: Annotated[dict, Body()]):
+        preset = livetest.VOICE_PRESETS.get(str(data.get("vorlage") or ""))
+        name = str(data.get("name") or (preset[0].split(",")[0] if preset else "INLAY Stimme"))
+        description = str(data.get("beschreibung") or (preset[1] if preset else ""))
+        voice_id = await aguard(livetest.save_designed_voice(
+            settings, str(data.get("stimme") or ""), f"INLAY {name}", description))
+        # Gleich beim Betrieb eintragen, damit der Live-Test sie nutzt.
+        saved = False
+        tid = str(data.get("id") or "")
+        if tid and zentrale.registry.by_id(tid):
+            try:
+                voice = dict(zentrale._read_raw(tid).get("stimme") or {})
+                voice["voice_id"] = voice_id
+                await zentrale.update_tenant(tid, {"stimme": voice})
+                saved = True
+            except Exception as exc:  # noqa: BLE001 - die Stimme ist trotzdem gespeichert
+                logger.warning(f"Stimme nicht beim Betrieb gespeichert: {exc!r}")
+        return {"voice_id": voice_id, "beim_betrieb": saved}
 
     @router.post("/api/hoeren", dependencies=deps)
     async def hear(request: Request):

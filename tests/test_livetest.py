@@ -558,3 +558,67 @@ def test_api_save_voice_sets_tenant(client, monkeypatch):
     r = client.post("/zentrale/api/stimme/speichern",
                     json={"stimme": "gen1abc", "vorlage": "giulia", "id": "pizzeria-roma"})
     assert r.status_code == 200 and r.json()["voice_id"] == "savedVoice12345"
+
+
+async def test_voice_catalog_picks_casual_german(zsettings, monkeypatch):
+    livetest._CATALOG.update(at=0.0, data=None)
+
+    def voice(i, gender, use="conversational", desc="casual", **extra):
+        return {"voice_id": f"v{gender[0]}{i}abcdef", "public_owner_id": "owner123456",
+                "name": f"Name{i} - long title", "gender": gender, "age": "young",
+                "descriptive": desc, "use_case": use, "preview_url": f"https://x/{i}.mp3",
+                "category": "professional", **extra}
+
+    def handler(request):
+        path = request.url.path
+        if path == "/v1/shared-voices":
+            g = request.url.params["gender"]
+            return livetest.httpx.Response(200, json={"voices": [
+                voice(1, g, use="narrative_story"), voice(2, g, desc="deep"), voice(3, g),
+                voice(4, g, category="famous"), voice(5, g, free_users_allowed=False)]})
+        if path == "/v2/voices":
+            return livetest.httpx.Response(200, json={"voices": [
+                {"voice_id": "mine1234567", "name": "INLAY Giulia", "category": "generated"},
+                {"voice_id": "EXAVITQu4vr4xnSDxMaL", "name": "Sarah", "category": "premade"}]})
+        return livetest.httpx.Response(200, json={"tier": "free", "character_count": 1,
+                                                  "character_limit": 10000})
+
+    _fake_http(monkeypatch, handler)
+    data = await livetest.voice_catalog(zsettings)
+    names = [(v["geschlecht"], v["name"]) for v in data["stimmen"]]
+    assert names == [("female", "Name3"), ("female", "Name5"), ("female", "Name2"),
+                     ("male", "Name3"), ("male", "Name5"), ("male", "Name2")]
+    assert data["stimmen"][1]["gratis"] is False
+    assert data["stimmen"][0]["info"] == "Frau, jung, locker"
+    assert [v["id"] for v in data["eigene"]] == ["mine1234567"], data
+    assert data["gratis"] is True, data["abo"]
+    livetest._CATALOG.update(at=0.0, data=None)
+
+
+async def test_add_library_voice(zsettings, monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["path"], seen["body"] = request.url.path, json.loads(request.content)
+        return livetest.httpx.Response(200, json={"voice_id": "added123456"})
+
+    _fake_http(monkeypatch, handler)
+    assert await livetest.add_library_voice(zsettings, "owner123456", "vf3abcdef", "INLAY Name3") \
+        == "added123456"
+    assert seen["path"] == "/v1/voices/add/owner123456/vf3abcdef"
+    assert seen["body"] == {"new_name": "INLAY Name3"}
+    with pytest.raises(livetest.ZentraleError):
+        await livetest.add_library_voice(zsettings, "../x", "vf3abcdef", "x")
+
+
+def test_api_take_voice(client, monkeypatch):
+    async def fake_add(settings, owner, voice_id, name):
+        return "added123456"
+
+    monkeypatch.setattr(livetest, "add_library_voice", fake_add)
+    r = client.post("/zentrale/api/stimmen/nehmen",
+                    json={"stimme": "vf3abcdef", "owner": "owner123456", "name": "Name3",
+                          "id": "pizzeria-roma"})
+    assert r.status_code == 200 and r.json()["voice_id"] == "added123456"
+    r = client.post("/zentrale/api/stimmen/nehmen", json={"stimme": "../x"})
+    assert r.status_code == 400

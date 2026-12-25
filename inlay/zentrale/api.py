@@ -273,17 +273,35 @@ def create_router(zentrale: Zentrale, assistant: Assistant, admin_token: str) ->
         voice_id = await aguard(livetest.save_designed_voice(
             settings, str(data.get("stimme") or ""), f"INLAY {name}", description))
         # Gleich beim Betrieb eintragen, damit der Live-Test sie nutzt.
-        saved = False
-        tid = str(data.get("id") or "")
-        if tid and zentrale.registry.by_id(tid):
-            try:
-                voice = dict(zentrale._read_raw(tid).get("stimme") or {})
-                voice["voice_id"] = voice_id
-                await zentrale.update_tenant(tid, {"stimme": voice})
-                saved = True
-            except Exception as exc:  # noqa: BLE001 - die Stimme ist trotzdem gespeichert
-                logger.warning(f"Stimme nicht beim Betrieb gespeichert: {exc!r}")
-        return {"voice_id": voice_id, "beim_betrieb": saved}
+        return {"voice_id": voice_id, "beim_betrieb": await _set_tenant_voice(
+            str(data.get("id") or ""), voice_id)}
+
+    @router.get("/api/stimmen/auswahl", dependencies=deps)
+    async def voice_catalog():
+        return await aguard(livetest.voice_catalog(settings))
+
+    @router.post("/api/stimmen/nehmen", dependencies=deps)
+    async def voice_take(data: Annotated[dict, Body()]):
+        voice_id = str(data.get("stimme") or "")
+        if data.get("owner"):
+            voice_id = await aguard(livetest.add_library_voice(
+                settings, str(data["owner"]), voice_id, f"INLAY {data.get('name') or ''}".strip()))
+        elif not re.fullmatch(r"[A-Za-z0-9]{8,40}", voice_id):
+            raise HTTPException(status_code=400, detail="Diese Stimme gibt es nicht.")
+        return {"voice_id": voice_id, "beim_betrieb": await _set_tenant_voice(
+            str(data.get("id") or ""), voice_id)}
+
+    async def _set_tenant_voice(tid: str, voice_id: str) -> bool:
+        if not tid or not zentrale.registry.by_id(tid):
+            return False
+        try:
+            voice = dict(zentrale._read_raw(tid).get("stimme") or {})
+            voice["voice_id"] = voice_id
+            await zentrale.update_tenant(tid, {"stimme": voice})
+            return True
+        except Exception as exc:  # noqa: BLE001 - die Stimme ist trotzdem gewählt
+            logger.warning(f"Stimme nicht beim Betrieb gespeichert: {exc!r}")
+            return False
 
     @router.post("/api/hoeren", dependencies=deps)
     async def hear(request: Request):

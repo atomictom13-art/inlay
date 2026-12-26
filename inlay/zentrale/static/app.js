@@ -636,6 +636,8 @@ APPS.anrufe = {
     };
     const load = async () => {
       await ensureTenants();
+      // Nur ein Betrieb da: gleich den nehmen, statt erst wählen zu lassen
+      if (!id && state.tenants.length === 1) id = state.tenants[0].id;
       head.replaceChildren(tenantSelect(id, (v) => { id = v; win.setTitle(v ? `Anrufe: ${v}` : "Anrufe"); load(); }), el("span", { class: "spacer" }),
         id ? el("button", { class: "btn small ghost", type: "button", onclick: () => askClaude(`Werte die letzten Anrufe von ${id} aus: Was wollen die Anrufer am häufigsten, wo hatte der Agent Probleme, welche FAQ fehlen?`) }, icon("spark"), "Von Claude auswerten lassen") : null);
       if (!id) { listBox.replaceChildren(el("div", { class: "empty", style: "margin:16px" }, "Bitte einen Betrieb wählen.")); return; }
@@ -644,7 +646,7 @@ APPS.anrufe = {
         calls = await api(`/betriebe/${encodeURIComponent(id)}/anrufe?limit=200`);
         listBox.replaceChildren(calls.length ? el("table", { class: "tbl" }, el("thead", {}, el("tr", {}, el("th", {}, "Zeit"), el("th", {}, "Anrufer"), el("th", { class: "num" }, "Dauer"))),
           el("tbody", {}, ...calls.map((c) => el("tr", { class: "click", onclick: () => show(c) }, el("td", {}, when(c.beginn)), el("td", {}, c.anrufer), el("td", { class: "num" }, dur(c.dauer_sekunden))))))
-          : el("div", { class: "empty", style: "margin:16px" }, "Noch keine Anrufe gespeichert."));
+          : el("div", { class: "empty", style: "margin:16px" }, "Noch keine echten Anrufe. Testanrufe im Live-Test werden hier nicht gespeichert."));
       } catch (err) { failed(listBox, err); }
     };
     load();
@@ -1189,7 +1191,22 @@ APPS.live = {
     // Stimme wählen: gute, lockere deutsche Stimmen anhören und mit einem Tipp nehmen.
     const pickInfo = el("small", { class: "muted" }, "Lade deutsche Stimmen …");
     const pickList = el("div", { class: "stack voice-pick", style: "gap:4px" });
-    const pickBox = el("div", { class: "stack", style: "gap:6px" }, pickList, pickInfo);
+    // Suche in der ElevenLabs-Bibliothek nach Namen (z. B. Markus, Tony)
+    const findInput = el("input", { type: "search", placeholder: "Stimme suchen, z. B. Markus oder Tony", autocomplete: "off" });
+    const findList = el("div", { class: "stack voice-pick", style: "gap:4px" });
+    const doFind = async () => {
+      const q = findInput.value.trim();
+      if (q.length < 2) { findList.replaceChildren(); return; }
+      findList.replaceChildren(el("small", { class: "muted" }, "Suche …"));
+      try {
+        const found = await api(`/stimmen/suche?q=${encodeURIComponent(q)}`);
+        findList.replaceChildren(...(found.length ? found.map(voiceRow) : [el("small", { class: "muted" }, "Keine Stimme mit diesem Namen gefunden.")]));
+      } catch (e) { findList.replaceChildren(el("small", { class: "error" }, e.message)); }
+    };
+    let findTimer = 0;
+    findInput.addEventListener("input", () => { clearTimeout(findTimer); findTimer = setTimeout(doFind, 500); });
+    findInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); clearTimeout(findTimer); doFind(); } });
+    const pickBox = el("div", { class: "stack", style: "gap:6px" }, findInput, findList, pickList, pickInfo);
     let pickAudio = null;
     const playPreview = async (v, btn) => {
       Voice.unlock(); Voice.stop(); if (pickAudio) pickAudio.pause();
@@ -1495,9 +1512,15 @@ APPS.live = {
             el("div", {}, el("b", {}, L.stats.turns ? `${(L.stats.ms / L.stats.turns / 1000).toFixed(1).replace(".", ",")} s` : "–"), el("small", {}, "Ø bis zum ersten Wort")),
             el("div", {}, el("b", {}, String(L.requests.length)), el("small", {}, "Anliegen erfasst")),
             el("div", {}, el("b", {}, L.cart && L.cart.summe ? euro(L.cart.summe) : "–"), el("small", {}, "Bestellwert"))),
+          el("div", { class: "row", style: "gap:8px;flex-wrap:wrap" },
+            el("button", { class: "btn small primary", type: "button", onclick: () => askClaude(`Bewerte diesen Testanruf mit dem Telefonagenten von ${L.tenant ? L.tenant.name : "dem Betrieb"}. Prüf: höflich, kurz, beim Thema geblieben, nichts erfunden, nichts doppelt gefragt, Bestellung oder Anliegen richtig erfasst. Nenn die 3 wichtigsten Verbesserungen und schlag konkrete Änderungen an Begrüßung, Ton, FAQ oder Regeln vor.\n\n${transcript()}`) }, icon("spark"), "Von Claude bewerten lassen"),
+            el("button", { class: "btn small", type: "button", onclick: () => { navigator.clipboard && navigator.clipboard.writeText(transcript()).then(() => toast("Gespräch kopiert", "ok")).catch(() => toast("Kopieren ging nicht", "bad")); } }, "Gespräch kopieren")),
           el("small", { class: "muted" }, "So bekommt der Betrieb die Zusammenfassung per E-Mail oder Webhook: rechts die erfassten Anliegen."));
         log.append(sum); log.scrollTop = log.scrollHeight;
       }
+    }
+    function transcript() {
+      return [...log.querySelectorAll(".msg")].map((m) => `${m.classList.contains("me") ? "Anrufer" : "Agent"}: ${(m.querySelector(".txt") || m).textContent.replace(/\d+,\d s$/, "").replace(/unterbrochen$/, " [unterbrochen]").trim()}`).join("\n");
     }
     function afterSpeak() {
       if (!L.active) return;
@@ -1611,10 +1634,10 @@ APPS.live = {
       const t = String(text || "").trim().toLowerCase();
       if (!t) return 1200;
       const last = t.split(/\s+/).pop().replace(/[.,!?…"]+$/, "");
-      if (/[.!?]$/.test(t)) return 550;
-      if (/^(ja|nein|genau|danke|dankeschön|bitte|tschüss|ciao|okay|ok|richtig|stimmt|passt|gern|gerne|super|perfekt|prima|klar)$/.test(last)) return 600;
+      if (/[.!?]$/.test(t)) return 450;
+      if (/^(ja|nein|genau|danke|dankeschön|bitte|tschüss|ciao|okay|ok|richtig|stimmt|passt|gern|gerne|super|perfekt|prima|klar)$/.test(last)) return 500;
       if (/^(und|oder|aber|also|äh|ähm|öhm|hm|ehm|mit|ohne|dann|noch|ein|eine|einen|einem|der|die|das|den|dem|des|für|zum|zur|zu|bei|von|vom|weil|dass|wenn|ich|wir|so|mal|auf|in|im|am|um|wie|was|halt|irgendwie)$/.test(last)) return 1700;
-      return 950;
+      return 800;
     }
     function startListening(auto) {
       if (!L.active || L.listening || L.busy) return;
@@ -1626,7 +1649,7 @@ APPS.live = {
       setOrb("listening", "Hört zu…"); micBtn.classList.add("on");
       const schedule = (ms) => { clearTimeout(L.sendTimer); L.sendTimer = setTimeout(() => { if (L.part) { L.heard = (L.heard + " " + L.part).trim(); L.part = ""; } stopListening(true); }, ms); };
       L.listening = Voice.listen({
-        silenceMs: 800,
+        silenceMs: 700,
         onPartial: (t) => {
           if (Voice.modeNow !== "live") { partial.textContent = t; return; }
           L.part = t; partial.textContent = (L.heard + " " + t).trim();

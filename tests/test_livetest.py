@@ -642,3 +642,24 @@ def test_api_take_standard_voice(client):
     r = client.post("/zentrale/api/stimmen/nehmen",
                     json={"stimme": "cjVigY5qzO86Huf0OWal", "name": "Eric", "id": "pizzeria-roma"})
     assert r.status_code == 200 and r.json()["voice_id"] == "cjVigY5qzO86Huf0OWal"
+
+
+async def test_search_voices_by_name(zsettings, monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["q"] = request.url.params["search"]
+        return livetest.httpx.Response(200, json={"voices": [
+            {"voice_id": "en1abcdef", "public_owner_id": "own123456", "name": "Markus - US",
+             "language": "en", "gender": "male"},
+            {"voice_id": "de1abcdef", "public_owner_id": "own123456", "name": "Markus - Chill",
+             "language": "de", "gender": "male", "descriptive": "casual"},
+            {"voice_id": "fm1abcdef", "public_owner_id": "own123456", "name": "Famous",
+             "category": "famous"}]})
+
+    _fake_http(monkeypatch, handler)
+    found = await livetest.search_voices(zsettings, "Markus")
+    assert seen["q"] == "Markus" and [v["id"] for v in found] == ["de1abcdef", "en1abcdef"]
+    assert found[0]["info"] == "Mann, locker, Deutsch"
+    with pytest.raises(livetest.ZentraleError):
+        await livetest.search_voices(zsettings, "M")

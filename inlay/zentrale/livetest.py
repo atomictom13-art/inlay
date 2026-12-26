@@ -726,6 +726,46 @@ async def voice_catalog(settings: Settings) -> dict:
             "gratis": tier in ("", "free"), "hinweis": hint}
 
 
+async def search_voices(settings: Settings, query: str) -> list[dict]:
+    """Sucht Stimmen in der ElevenLabs-Bibliothek nach Name, z. B. „Markus“ oder „Tony“."""
+    query = " ".join(str(query or "").split())[:40]
+    if len(query) < 2:
+        raise ZentraleError("Bitte mindestens 2 Buchstaben eingeben.")
+    if not settings.elevenlabs_api_key:
+        raise VoiceError("ELEVENLABS_API_KEY fehlt auf dem Server.", "schluessel")
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(
+                "https://api.elevenlabs.io/v1/shared-voices",
+                headers={"xi-api-key": settings.elevenlabs_api_key},
+                params={"search": query, "page_size": 30, "sort": "usage_character_count_1y"})
+    except httpx.HTTPError as exc:
+        raise VoiceError("ElevenLabs ist gerade nicht erreichbar. Bitte gleich nochmal.") from exc
+    if response.status_code in (401, 403):
+        raise VoiceError("Zum Suchen braucht dein ElevenLabs-Schlüssel bei „Voices“ das Recht "
+                         "„Write“ (elevenlabs.io → Developers → API Keys → Stift).", "recht")
+    if response.status_code >= 400:
+        raise _eleven_error(response, "Voices")
+    voices = response.json().get("voices") or []
+    # Deutsche Stimmen zuerst, dann der Rest
+    voices.sort(key=lambda v: 0 if (v.get("language") or "") == "de" else 1)
+    found = []
+    for v in voices:
+        if v.get("category") == "famous" or not v.get("voice_id") or not v.get("public_owner_id"):
+            continue
+        bits = [_de(v.get("gender", "")), _de(v.get("age", "")), _de(v.get("descriptive", "")),
+                "Deutsch" if v.get("language") == "de" else (v.get("language") or "")]
+        found.append({"id": str(v["voice_id"]), "owner": str(v["public_owner_id"]),
+                      "name": str(v.get("name") or "Stimme").split(" - ")[0].strip()[:30],
+                      "info": ", ".join(b for b in bits if b),
+                      "preview": str(v.get("preview_url") or ""),
+                      "gratis": bool(v.get("free_users_allowed", True)),
+                      "geschlecht": v.get("gender") or ""})
+        if len(found) >= 10:
+            break
+    return found
+
+
 async def add_library_voice(settings: Settings, owner: str, voice_id: str, name: str) -> str:
     """Holt eine Stimme aus der Bibliothek ins eigene Konto. Gibt ihre Voice-ID zurück."""
     if not (re.fullmatch(r"[A-Za-z0-9]{6,80}", owner or "")

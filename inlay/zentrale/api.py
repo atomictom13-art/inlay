@@ -280,6 +280,10 @@ def create_router(zentrale: Zentrale, assistant: Assistant, admin_token: str) ->
     async def voice_catalog():
         return await aguard(livetest.voice_catalog(settings))
 
+    @router.get("/api/stimmen/suche", dependencies=deps)
+    async def voice_search(q: str = ""):
+        return await aguard(livetest.search_voices(settings, q))
+
     @router.post("/api/stimmen/nehmen", dependencies=deps)
     async def voice_take(data: Annotated[dict, Body()]):
         voice_id = str(data.get("stimme") or "")
